@@ -1,0 +1,46 @@
+{
+  "name": "lifesim",
+  "version": "0.1.0",
+  "private": true,
+  "description": "2D multiplayer life simulation game",
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "tools"
+  ],
+  "engines": {
+    "node": ">=22.12.0",
+    "npm": ">=10"
+  },
+  "scripts": {
+    "dev": "npm run dev --workspace @lifesim/client",
+    "dev:server": "npm run dev --workspace @lifesim/server",
+    "start:server": "npm run start --workspace @lifesim/server",
+    "build": "npm run build --workspaces --if-present",
+    "preview": "npm run preview --workspace @lifesim/client",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint . --max-warnings=0",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "assets:generate": "npm run assets:generate --workspace @lifesim/tools",
+    "map:import": "npm run map:import --workspace @lifesim/tools --",
+    "audit:prod": "npm audit --omit=dev --audit-level=high",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.5",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.2.0",
+    "globals": "17.15.0",
+    "prettier": "3.10.2",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@lifesim/client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.app.json && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json"
+  },
+  "dependencies": {
+    "@colyseus/sdk": "0.18.10",
+    "@lifesim/shared": "0.1.0",
+    "phaser": "4.3.0"
+  }
+}

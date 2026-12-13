@@ -1,0 +1,260 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { Server } from '@colyseus/core';
+import { ColyseusTestServer } from '@colyseus/testing';
+import {
+  AREA_ROOM,
+  CLIENT_MESSAGES,
+  encodeKeys,
+  NET,
+  SERVER_MESSAGES,
+  type AreaStateView,
+  type WelcomeMessage,
+} from '@lifesim/shared';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { createGameServer } from './app';
+import { ConfigError, loadConfig } from './config';
+import { ContentStore } from './content/ContentStore';
+import { createLogger } from './logger';
+import {
+  clientPageHeaders,
+  ConnectionLimiter,
+  createHttpServer,
+  RateLimiter,
+} from './security/network';
+
+const PORT = 2569;
+const BASE = `http://localhost:${PORT}`;
+const RIGHT = encodeKeys({ up: false, down: false, left: false, right: true });
+
+let server: Server;
+let colyseus: ColyseusTestServer;
+
+beforeAll(async () => {
+  const config = loadConfig({ NODE_ENV: 'test', PORT: String(PORT) });
+  const content = await ContentStore.load(config.contentDir);
+  server = createGameServer({
+    config,
+    content,
+    logger: createLogger('error'),
+    handleSignals: false,
+    // Christmas Eve, noon in Hyderabad.
+    now: () => new Date('2026-12-24T06:30:00Z'),
+  });
+  await server.listen(PORT, 'localhost');
+  colyseus = new ColyseusTestServer(server);
+});
+
+afterEach(async () => {
+  await colyseus.cleanup();
+});
+
+afterAll(async () => {
+  await colyseus.shutdown();
+});
+
+const join = async (name: string, areaId = 'maple-town') => {
+  const room = await colyseus.sdk.joinOrCreate<AreaStateView>(AREA_ROOM, { areaId, name });
+  const welcome = room.waitForMessage(SERVER_MESSAGES.WELCOME) as Promise<WelcomeMessage>;
+  return { room, welcome: await welcome };
+};
+
+const matchmake = (body: unknown, origin?: string) =>
+  fetch(`${BASE}/matchmake/joinOrCreate/${AREA_ROOM}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}) },
+    body: JSON.stringify(body),
+  });
+
+describe('area room', () => {
+  it('welcomes players with the cast and the shared clock, and moves them by their inputs', async () => {
+    const { room, welcome } = await join('Asha');
+    expect(welcome.areaId).toBe('maple-town');
+    expect(welcome.npcs.length).toBeGreaterThan(0);
+    expect(welcome.christmas.tree).not.toBeNull();
+    await room.waitForNextPatch();
+    expect(room.state.timeOfDay).toBe('day');
+    expect(room.state.christmas).toBe(true);
+    expect(room.state.clockMinute).toBe(12 * 60);
+    const me = room.state.players.get(room.sessionId);
+    expect(me?.name).toBe('Asha');
+    const startX = me?.x ?? 0;
+
+    room.send(CLIENT_MESSAGES.INPUT, { inputs: [{ seq: 1, keys: RIGHT, dt: 50 }] });
+    for (let i = 0; i < 10 && room.state.players.get(room.sessionId)?.seq !== 1; i++) {
+      await room.waitForNextPatch();
+    }
+    const moved = room.state.players.get(room.sessionId);
+    expect(moved?.seq).toBe(1);
+    expect(moved?.x).toBeGreaterThan(startX);
+    expect(moved?.facing).toBe('right');
+    await room.leave();
+  });
+
+  it('lets players see each other in the same area', async () => {
+    const a = await join('Asha');
+    const b = await join('Ben');
+    expect(b.room.roomId).toBe(a.room.roomId);
+    await a.room.waitForNextPatch();
+    const names: string[] = [];
+    a.room.state.players.forEach((p) => names.push(p.name));
+    expect(names.sort()).toEqual(['Asha', 'Ben']);
+    await b.room.leave();
+    for (let i = 0; i < 10 && a.room.state.players.size > 1; i++) await a.room.waitForNextPatch();
+    expect(a.room.state.players.size).toBe(1);
+    await a.room.leave();
+  });
+
+  it('disconnects clients that break the protocol', async () => {
+    const { room } = await join('Asha');
+    const left = new Promise<number>((resolve) => {
+      room.onLeave((code) => {
+        resolve(code);
+      });
+    });
+    // A frame claiming 10 s of movement is not a valid input.
+    room.send(CLIENT_MESSAGES.INPUT, { inputs: [{ seq: 1, keys: RIGHT, dt: 10_000 }] });
+    expect(await left).toBe(4002);
+  });
+
+  it('answers actions only to the player who acted', async () => {
+    const { room } = await join('Asha');
+    const toast = room.waitForMessage(SERVER_MESSAGES.TOAST) as Promise<{ text: string }>;
+    room.send(CLIENT_MESSAGES.TELEPORT, { x: 200, y: 200 });
+    expect((await toast).text).toBe('Teleported');
+    await room.leave();
+  });
+
+  it('shares a door opened by one player with everyone', async () => {
+    const content = await ContentStore.load(loadConfig({ NODE_ENV: 'test' }).contentDir);
+    const door = content
+      .get('maple-town')
+      ?.content.map.interactables.find((it) => it.kind === 'door');
+    expect(door).toBeDefined();
+    if (door?.kind !== 'door') return;
+    const a = await join('Asha');
+    const b = await join('Ben');
+    const key = String(door.id);
+    const before = a.room.state.doors.get(key);
+    // Stand just outside the door, then use it.
+    a.room.send(CLIENT_MESSAGES.TELEPORT, { x: door.position.x, y: door.position.y + 32 });
+    await a.room.waitForMessage(SERVER_MESSAGES.TOAST);
+    a.room.send(CLIENT_MESSAGES.INTERACT, { id: door.id });
+    for (let i = 0; i < 10 && b.room.state.doors.get(key) === before; i++) {
+      await b.room.waitForNextPatch();
+    }
+    expect(b.room.state.doors.get(key)).toBe(!before);
+    await a.room.leave();
+    await b.room.leave();
+  });
+});
+
+describe('matchmaking security', () => {
+  it('refuses other websites, bad names, unknown areas and room creation', async () => {
+    const evil = await matchmake({ areaId: 'maple-town', name: 'Ravi' }, 'https://evil.example');
+    expect(evil.status).toBe(403);
+    expect(evil.headers.get('access-control-allow-origin')).toBeNull();
+    expect((await matchmake({ areaId: 'maple-town', name: '<script>' })).status).toBe(400);
+    expect((await matchmake({ areaId: '../secrets', name: 'Ravi' })).status).toBe(400);
+    expect((await matchmake({ areaId: 'atlantis', name: 'Ravi' })).status).toBe(404);
+    const create = await fetch(`${BASE}/matchmake/create/${AREA_ROOM}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ areaId: 'maple-town' }),
+    });
+    expect(create.ok).toBe(false);
+
+    const ok = await fetch(`${BASE}/health`, { headers: { origin: 'http://localhost:5173' } });
+    expect(ok.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
+    expect(ok.headers.get('access-control-allow-credentials')).toBe('true');
+    expect(evil.headers.get('access-control-allow-credentials')).toBeNull();
+    expect(ok.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  it('ignores spoofed proxy headers unless told to trust a proxy', async () => {
+    // Every request below claims a different X-Forwarded-For. If that were believed, the
+    // per-IP join limit would never trigger.
+    let refused = false;
+    for (let i = 0; i < 40 && !refused; i++) {
+      const res = await fetch(`${BASE}/matchmake/joinOrCreate/${AREA_ROOM}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': `10.0.0.${i}` },
+        body: JSON.stringify({ areaId: 'nowhere', name: 'Ravi' }),
+      });
+      refused = res.status === 429;
+    }
+    expect(refused).toBe(true);
+  });
+});
+
+describe('server building blocks', () => {
+  it('requires explicit https origins in production', () => {
+    expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow(ConfigError);
+    expect(() =>
+      loadConfig({ NODE_ENV: 'production', ALLOWED_ORIGINS: 'http://play.example.com' }),
+    ).toThrow(ConfigError);
+    expect(() =>
+      loadConfig({ NODE_ENV: 'production', ALLOWED_ORIGINS: 'http://localhost.evil.com' }),
+    ).toThrow(ConfigError);
+    expect(() => loadConfig({ ALLOWED_ORIGINS: 'https://play.example.com/path' })).toThrow(
+      ConfigError,
+    );
+    const config = loadConfig({
+      NODE_ENV: 'production',
+      ALLOWED_ORIGINS: 'https://play.example.com, https://www.example.com',
+    });
+    expect([...config.allowedOrigins]).toEqual([
+      'https://play.example.com',
+      'https://www.example.com',
+    ]);
+  });
+
+  it('limits connections and join attempts per IP', () => {
+    const limiter = new ConnectionLimiter(NET.MAX_CONNECTIONS_PER_IP);
+    for (let i = 0; i < NET.MAX_CONNECTIONS_PER_IP; i++) limiter.acquire('1.2.3.4');
+    expect(limiter.canAcquire('1.2.3.4')).toBe(false);
+    expect(limiter.canAcquire('5.6.7.8')).toBe(true);
+    limiter.release('1.2.3.4');
+    expect(limiter.canAcquire('1.2.3.4')).toBe(true);
+
+    const joins = new RateLimiter(2, 60);
+    expect(joins.take('ip', 0)).toBe(true);
+    expect(joins.take('ip', 0)).toBe(true);
+    expect(joins.take('ip', 0)).toBe(false);
+    expect(joins.take('ip', 1000)).toBe(true); // one token per second
+  });
+});
+
+describe('hosting setup', () => {
+  it('defaults to the Render URL and serves maps from the client build', () => {
+    const config = loadConfig({
+      NODE_ENV: 'production',
+      RENDER_EXTERNAL_URL: 'https://lifesim.onrender.com',
+      CLIENT_DIR: 'apps/client/dist',
+      CLIENT_IP_HEADER: 'CF-Connecting-IP',
+    });
+    expect([...config.allowedOrigins]).toEqual(['https://lifesim.onrender.com']);
+    expect(config.contentDir).toBe(config.clientDir);
+    expect(config.clientIpHeader).toBe('cf-connecting-ip');
+    expect(clientPageHeaders(config)['Content-Security-Policy']).toContain(
+      "connect-src 'self' wss://lifesim.onrender.com",
+    );
+  });
+
+  it('takes the client address only from the trusted header', async () => {
+    const http = createHttpServer({ trustProxy: false, clientIpHeader: 'cf-connecting-ip' });
+    const seen: (string | string[] | undefined)[] = [];
+    http.on('request', (req: IncomingMessage, res: ServerResponse) => {
+      seen.push(req.headers['x-real-ip'], req.headers['x-forwarded-for']);
+      res.end();
+    });
+    await new Promise<void>((resolve) => http.listen(0, 'localhost', resolve));
+    const { port } = http.address() as AddressInfo;
+    const get = (headers: Record<string, string>) =>
+      fetch(`http://localhost:${String(port)}/`, { headers });
+    await get({ 'cf-connecting-ip': '203.0.113.7', 'x-forwarded-for': '10.9.9.9' });
+    await get({ 'x-real-ip': '10.1.1.1', 'cf-connecting-ip': 'not-an-ip' });
+    await new Promise((resolve) => http.close(resolve));
+    expect(seen).toEqual(['203.0.113.7', undefined, undefined, undefined]);
+  });
+});

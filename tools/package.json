@@ -1,0 +1,21 @@
+{
+  "name": "@lifesim/tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Content pipeline: Kenney-based art builder and OpenStreetMap map importer",
+  "type": "module",
+  "scripts": {
+    "assets:generate": "tsx src/assets/generateAssets.ts",
+    "map:import": "tsx src/osm/cli.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@lifesim/shared": "0.1.0",
+    "pngjs": "7.0.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/pngjs": "6.0.5",
+    "tsx": "4.23.15"
+  }
+}

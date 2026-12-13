@@ -1,0 +1,364 @@
+# LifeSim
+
+A 2D multiplayer life-simulation game for the browser: roam a living town — or a real-world
+location — interact with the world, talk to other players and meet NPCs.
+
+| Layer            | Technology                                | Status       |
+| ---------------- | ----------------------------------------- | ------------ |
+| Game client      | Phaser 4 + TypeScript + Vite              | ✅ Phase 1   |
+| Shared rules     | TypeScript + Zod (engine-agnostic)        | ✅ Phase 1   |
+| Maps             | Tiled (JSON)                              | ✅ Phase 1   |
+| Real-world areas | OpenStreetMap → Tiled importer            | ✅ Phase 1.5 |
+| Map editor       | In-game editor, IndexedDB library         | ✅ Phase 1.6 |
+| Game server      | Colyseus 0.18 (authoritative), Node.js    | ✅ Phase 2   |
+| Persistence      | PostgreSQL + Redis                        | Phase 3      |
+| People (NPCs)    | Shared simulation: roles, A\* pathfinding | ✅ Phase 1.7 |
+| NPC schedules    | Server-side day/night routines            | Phase 4      |
+| Voice chat       | LiveKit (WebRTC, proximity)               | Phase 5      |
+
+## Getting started
+
+Requirements: Node.js ≥ 22.12 (see `.nvmrc`), npm ≥ 10.
+
+```bash
+npm install
+npm run dev:server   # game server on http://localhost:2567 (terminal 1)
+npm run dev          # game client on http://localhost:5173 (terminal 2)
+```
+
+Pick an area on the start screen, or deep-link one: `http://localhost:5173/?area=dlf-cyber-city`.
+Open the game in a second browser (or a private window) to see another player walk around. Your
+display name is shown on the start screen (**Change name**); others see it above your head.
+
+**Online and offline.** The built-in areas are played **online**: the game server owns the
+world (movement, doors, items, inventories, people, the clock) and every player in an area
+shares it. If no server is reachable the area opens **offline** in your browser instead (the
+HUD says _Offline_). Maps made in the map editor are always played offline. A dropped
+connection reconnects automatically within 20 s.
+
+Controls:
+
+| Key / input                     | Action                                                           |
+| ------------------------------- | ---------------------------------------------------------------- |
+| WASD / arrow keys               | Move                                                             |
+| E / Space / Enter               | Interact (talk to people, read signs, open doors, pick up items) |
+| Mouse wheel, `+` / `−`, buttons | Zoom in / out (25 %–400 %); `0` or clicking the % resets         |
+| Click the minimap               | Teleport to that spot                                            |
+| T (or the **Map** button)       | Full-screen map — click anywhere to teleport; T/Esc close        |
+| M                               | Back to the area picker (or the map editor / My maps)            |
+| Esc                             | Close dialogs / the map                                          |
+
+Teleports snap to the nearest tile you could walk to from the spawn (never into water, walls,
+closed doors or sealed buildings).
+
+## Day, night and Christmas
+
+- **Time of day:** online, the world follows the **real clock in Hyderabad** (IST): day from
+  6:30 am, evening from 5:30 pm, night from 8 pm (and dusk from 5:30 am). The HUD shows the
+  time. Offline (editor maps), press **N** or the time button to switch between day, evening
+  (warm dusk) and night. Street lights, stalls and the tree glow, windows light up (and switch off while
+  you're inside that building), and a soft light follows you. At night most office workers,
+  joggers and shoppers have gone home; vendors, guards and residents stay out.
+- **Christmas:** online it runs **all of December** for everyone; offline press **X** or the
+  **Xmas** button (on by default in December). Every area
+  gets a celebration plaza near the start with a big decorated tree, gifts, **Santa Claus**
+  (he gives you a gift), **carol singers** in Santa hats, a **plum-cake stall** (a free slice),
+  and visitors taking photos. Homes hang paper **star lanterns**, facades get twinkling
+  **fairy lights**, and shops and offices put small trees by their doors. People wish you a
+  Merry Christmas and tell you where the tree is. The plaza is listed on the world map.
+- Offline choices are remembered in this browser. Decorations are planned automatically for any
+  map (including your own editor maps), deterministically, so everyone sees the same scene.
+
+## Map editor
+
+Click **Map Editor** on the start screen. From there you can create a blank map (10–256 tiles
+per side), start from a copy of any built-in area (e.g. DLF Cyber City), import a map file, and
+manage your saved maps (**Edit**, **Play**, **Download**, **Delete**).
+
+Everything in the game can be placed — every tile in the tileset, grouped in the palette:
+
+| Palette group | Items                                                                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Ground        | grass, flowers, dirt, sand, paving, concrete, asphalt, water, shallow water                                                   |
+| Floors        | wood, office, checker, carpet, clinic                                                                                         |
+| Walls         | stone, brick, 4 plaster paints (with or without windows), white, glass, shop window, awning, fence                            |
+| Facades       | upper floors: glass, white grid, brick, 4 plaster paints; 3 shop signboards                                                   |
+| Furniture     | tables, beds, bunk beds, sofa, shelves, counter, desks, stove, gym rack, plant                                                |
+| Nature        | 5 tree species (trunk + canopy), bushes, bougainvillea, potted tree, canopy                                                   |
+| Street        | tea / fruit / vegetable / juice stalls, food carts, street light, benches, bin, post box, scooter, auto, ATM, fuel pump, cars |
+| Roofs         | 4 styles (edges join up) + water tank, AC unit, vent, panel, solar, clothes line                                              |
+| Roads         | main road, street, footpath, dirt track (smooth vector roads)                                                                 |
+| Objects       | player start, doors (with place type + name), readable signs, apples, coins                                                   |
+| People        | 23 jobs (resident, software engineer, shopkeeper, vendor, cook, guard…) with name, look, workplace                            |
+
+| Tool / key                          | Action                                                                             |
+| ----------------------------------- | ---------------------------------------------------------------------------------- |
+| Paint (B)                           | Click/drag to place; brush size 1/3/5 (`[` / `]`) for tiles and roofs              |
+| Rect (R)                            | Drag a rectangle to fill it (stamps such as trees and cars are tiled)              |
+| Fill (F)                            | Flood-fill a connected area                                                        |
+| Erase (E)                           | Remove the top item (objects, then canopies/roofs/props); whole stamps go together |
+| Sample (I)                          | Pick the tile under the cursor into the palette                                    |
+| Select (V)                          | Click doors/signs/items/roads to edit or delete; drag objects to move them         |
+| Roads                               | Click points; double-click, Enter or right-click to finish; Backspace, Esc         |
+| G / H                               | Toggle grid / cycle roofs on → faded → off (to edit interiors)                     |
+| Wheel, `+`/`−`/`0`                  | Zoom around the cursor (12.5 %–400 %)                                              |
+| Right/middle drag, WASD, Space+drag | Pan                                                                                |
+| Ctrl+Z / Ctrl+Y                     | Undo / redo (200 steps; a whole drag is one step)                                  |
+| Ctrl+S, P                           | Save; play-test the current map (M in game returns to the editor)                  |
+
+Maps are saved **in this browser** (IndexedDB) — use **Download** to keep a file or share it.
+Downloaded maps are standard Tiled JSON: open them in [Tiled](https://www.mapeditor.org/), or
+import them back. Maps copied from an OpenStreetMap area keep the OSM attribution, which is shown
+while playing them.
+
+## Scripts
+
+| Command                           | What it does                                                        |
+| --------------------------------- | ------------------------------------------------------------------- |
+| `npm run dev`                     | Start the client dev server with HMR                                |
+| `npm run dev:server`              | Start the game server (restarts on changes)                         |
+| `npm run start:server`            | Run the built game server (`apps/server/dist`; reads `.env`)        |
+| `npm run build`                   | Type-check and build every workspace                                |
+| `npm run preview`                 | Serve the production build locally (production CSP headers)         |
+| `npm run check`                   | Everything CI runs: format, lint, typecheck, test, build            |
+| `npm test`                        | Run unit tests (Vitest)                                             |
+| `npm run lint`                    | ESLint (type-aware, strict, zero warnings)                          |
+| `npm run assets:generate`         | Rebuild art from the Kenney packs and the Maple Town map            |
+| `npm run map:import -- <area-id>` | Import a real-world area from OpenStreetMap (`--list`, `--refresh`) |
+| `npm run audit:prod`              | Fail on high/critical vulnerabilities in runtime deps               |
+
+## Project structure
+
+```
+.
+├── apps/
+│   ├── server/                  # Authoritative game server (Colyseus, Node.js)
+│   │   └── src/
+│   │       ├── content/         # Loads + validates the area maps at startup
+│   │       ├── rooms/           # AreaRoom (one per area) + synchronised state schema
+│   │       ├── security/        # Origin allowlist, proxy-header stripping, per-IP limits
+│   │       ├── app.ts           # Server assembly (transport, CORS, routes, rooms)
+│   │       ├── config.ts        # Environment variables, validated at startup
+│   │       └── main.ts          # Entry point
+│   └── client/                  # Phaser game (browser)
+│       ├── public/assets/       # Static assets served as-is
+│       │   └── maps/            # areas.json (area list) + one Tiled map per area
+│       └── src/
+│           ├── config/          # Game config, asset keys, scene keys, depth layers
+│           ├── core/            # Typed event bus, services, area registry, viewport
+│           ├── editor/          # Map editor session state + forms
+│           ├── entities/        # Game objects (Player, animations)
+│           ├── net/             # World sessions (online / offline), input prediction
+│           ├── scenes/          # Preload → AreaSelect → World (+ UI), MapLibrary → Editor (+ UI)
+│           ├── storage/         # Saved maps (IndexedDB) + file download/import
+│           ├── systems/         # Input, rendering of people, players, doors, lighting
+│           └── ui/              # HUD widgets (dialog box, theme), dom/ modal forms
+├── packages/
+│   └── shared/                  # Pure game rules shared by client AND server
+│       └── src/
+│           ├── constants/       # Tile size, speeds, ranges, limits
+│           ├── editor/          # Editable map model (undo/redo), palette catalog, saved-map schema
+│           ├── interaction/     # Interactables + authoritative WorldInteractions
+│           ├── items/           # Item catalogue + Inventory
+│           ├── math/            # Vector helpers
+│           ├── movement/        # Deterministic movement + tile collision
+│           ├── net/             # Client↔server protocol: message schemas, limits, state shape
+│           ├── npc/             # People: roles, looks, pathfinding, simulation, dialogue
+│           ├── sim/             # WorldSimulation: the authoritative world (server + offline)
+│           ├── text/            # Sanitising untrusted text
+│           └── world/           # Map parsing/validation + Tiled writer, tileset ids, areas
+├── tools/                       # Content pipeline (Node, not shipped to players)
+│   ├── vendor/kenney/           # Kenney CC0 source packs (tiles, characters, UI, font) + licences
+│   └── src/
+│       ├── assets/              # Builds tileset/sprites/UI from Kenney art + Maple Town map
+│       ├── osm/                 # OpenStreetMap importer
+│       └── tiled/               # Area manifest writer (+ re-exports of the shared Tiled writer)
+├── docs/                        # Architecture and security docs
+└── .github/                     # CI workflow + Dependabot
+```
+
+The server and the client both import `@lifesim/shared`, so movement, collision, interaction
+and people rules are **the exact same code** on both sides.
+
+## Deploy to Render
+
+`render.yaml` is a [Render Blueprint](https://render.com/docs/infrastructure-as-code) for a
+single web service that runs the game server **and** serves the game, so players just open the
+service's URL (e.g. `https://lifesim.onrender.com`) and everyone there plays together.
+
+1. Push this repository to GitHub (or GitLab / Bitbucket).
+2. In the [Render Dashboard](https://dashboard.render.com) choose **New → Blueprint**, connect
+   the repository and click **Apply**. Render builds the client and the server, then starts the
+   service; the first deploy takes a few minutes.
+3. Share the service's URL. Every push to `main` redeploys automatically.
+
+Settings (all in `render.yaml`): region Singapore (closest to Hyderabad); the browser origin
+allowed to connect defaults to the service's own URL (add custom domains to `ALLOWED_ORIGINS`);
+client IPs for the per-IP limits come from Cloudflare's `CF-Connecting-IP` header.
+The **free plan** sleeps after 15 minutes without visitors (the next visit takes about a minute
+to wake it, and the world restarts); choose a paid plan for an always-on world.
+
+## Running in production (other hosts)
+
+The server can host the client too: set `CLIENT_DIR=apps/client/dist` and build the client
+with `VITE_GAME_SERVER_URL=same-origin` — that is what the Render Blueprint does. To host them
+separately:
+
+1. `npm ci && npm run build`.
+2. **Server:** copy `apps/server/.env.example` to `apps/server/.env` (or set the variables
+   in your host) — at least `NODE_ENV=production` and `ALLOWED_ORIGINS` (your site's https
+   origin). Run `npm run start:server` behind a TLS-terminating reverse proxy (so players
+   connect over `wss://`); set `TRUST_PROXY=true` only if that proxy overwrites
+   `X-Forwarded-For`. The server serves `GET /health` for load balancers.
+3. **Client:** build with `VITE_GAME_SERVER_URL=https://<your game server>` (see
+   `apps/client/.env.example`) and host `apps/client/dist` with the security headers from
+   `vite.config.ts`, adding the server's `https://` and `wss://` origins to `connect-src`.
+
+## Real-world areas (OpenStreetMap)
+
+`DLF Cyber City, Hyderabad` is generated from OpenStreetMap data: smooth vector roads following
+the real road geometry (sized by type/lanes, with centre markings on major roads), buildings with
+walls, interiors and doors facing the nearest road, lakes, parks and mapped trees.
+
+**What every building is.** Each building is classified as an office, shop, restaurant, café,
+hotel, PG/hostel, bank, health care, education, gym, fuel station, community hall, place of
+worship or home — from its own OSM tags, a shop/office pin inside it, the campus/area it stands
+in, and its name ("… Men's PG", "… Tiffins", "… Convention"). Untagged buildings on commercial
+land become offices; the rest are homes. Each category has its own look:
+
+| Category                  | Walls / front                        | Floor            | Furniture                     |
+| ------------------------- | ------------------------------------ | ---------------- | ----------------------------- |
+| Office                    | glass curtain wall                   | office tiles     | desks with PCs, plants        |
+| Shop                      | brick + display windows + signboard  | tiles            | shelves, cash counter         |
+| Restaurant / Café         | brick + striped awning + signboard   | checkered / wood | dining tables, stove, sofa    |
+| Hotel / Community hall    | cream / yellow plaster               | carpet           | beds or tables, sofas         |
+| PG / Hostel               | cream plaster + signboard            | wood             | bunk beds, tables             |
+| Bank / Health / Education | white with window grid (+ signboard) | tiles / clinic   | counters + ATM / beds / desks |
+| Home                      | pastel plaster, grilled windows      | wood             | bed, table, sofa              |
+| Gym                       | brick + signboard                    | stone            | racks                         |
+
+Main entrances show a **category icon and the real name** (always readable at any zoom), the door
+prompt names the place ("Open door · Am- Pm cafe"), and the full-screen map shows every place
+with its name on hover. Eateries and shops that OSM maps without a building become **roadside
+stalls/carts**. Optional `ambientStalls` adds typical chai/fruit/tiffin carts for atmosphere —
+these say in-game that they are not from map data.
+
+**Building details.** Buildings are drawn the way they look in Hyderabad:
+
+- **Height:** storeys come from OSM `building:levels` when mapped, otherwise an estimate from use
+  and footprint (homes G+1/G+2, PGs G+4, IT offices 3–12 floors). Upper floors are drawn as 1–3
+  facade rows above the ground floor, so a tower looks taller than a house.
+- **Facades:** homes, PGs and hotels are painted plaster (cream, yellow, sky blue, peach) with
+  grilled windows under concrete sunshades on the street side; offices use glass curtain walls;
+  shops and restaurants use brick with a **signboard** over the shopfront; banks and clinics
+  are white with a window grid.
+- **Terraces:** flat roofs carry black **water tanks**, AC units, kitchen exhausts, solar panels
+  and **clothes lines**, matched to the building's use (offices get rows of HVAC units and
+  solar arrays; PGs and homes get tanks and laundry).
+- **Walkways:** each door gets a paved path to the nearest road.
+
+Everything above the ground floor fades away with the roof while you are inside.
+
+**Streets and people.** The importer also brings the streets to life:
+
+- **Street scenery:** street lights every ~30 m, avenue trees of five species (neem, ashoka,
+  gulmohar, rain tree, cypress), benches with dustbins along parks, parked autos on the roadside,
+  scooters outside homes and PGs, and plants or bougainvillea beside front doors. Scenery is
+  only placed where it can't cut off any path (`isSafeToBlock`).
+- **Roadside stalls:** chai, fruit, tiffin, sugarcane juice, vegetable, pani puri, bhutta, banana
+  and mirchi bajji stalls (30 in DLF), each run by a vendor with customers around it.
+- **People (771 in DLF):** every building is occupied according to its use and size. Homes have
+  residents; offices have software engineers at their desks, a receptionist, housekeeping and a
+  security guard at the gate; restaurants have a cook at the stove, waiters and diners; shops,
+  banks, clinics, schools, PGs, gyms and temples have their own staff and visitors. Pedestrians
+  and joggers walk the streets and parks.
+- **Daily life:** people walk (A\* pathfinding) between the furniture of their job and work there,
+  showing what they are doing in a bubble (typing, cooking, serving, taking cash, reading, on the
+  phone, sweeping…). They stay inside the building they work in, wait for you to pass instead of
+  walking through you, turn to look at you, and vendors and guards call out as you walk by.
+- **Conversations:** walk up to anyone and press **E**. They stop, face you and talk about their
+  work and life in Hyderabad (in English with some Telugu and Hindi), mention their workplace by
+  name, and every few conversations point you to a real nearby place ("Hungry? Subhodayam Tiffins
+  is about 60 m to the north-west.").
+
+**Add a new area**
+
+1. Add an entry to `tools/src/osm/areas.ts` — an `id` (lowercase slug), name, description,
+   bounding box (`south, west, north, east`), `metersPerTile` (2 is a good default) and an
+   optional spawn point. Keep areas under ~1 km per side (the map limit is 512 tiles per side).
+2. Run `npm run map:import -- <id>`. The raw download is cached in `tools/.cache/` so re-runs
+   don't hit the public Overpass servers; pass `--refresh` to re-download.
+3. The importer validates the result with the game's own parser and adds the area to
+   `apps/client/public/assets/maps/areas.json`. It appears in the area picker immediately.
+
+**Licensing:** map data © OpenStreetMap contributors, available under the
+[Open Database Licence (ODbL)](https://opendatacommons.org/licenses/odbl/). The game shows this
+attribution on the area picker and in-game. Generated map files are derivative databases: if
+you distribute them publicly, they must be offered under the ODbL as well. Do not import data
+from Google Maps or other sources whose terms forbid extraction.
+
+## Editing hand-made maps
+
+The easiest way is the in-game **Map Editor** (above). Built-in maps can also be edited in
+[Tiled](https://www.mapeditor.org/): open `apps/client/public/assets/maps/maple-town.json`
+(or edit `tools/src/assets/mapleTown.ts` and run `npm run assets:generate`).
+Conventions (validated at load time by `parseWorldMap`):
+
+- Tile layers: `ground`, `decor` (drawn under characters), optional `roofs` (over characters,
+  faded while inside), `above` (drawn over characters).
+- Tiles with the boolean property `collides = true` block movement.
+- Object layer `objects`: objects with a string property `kind`:
+  - `spawn` — exactly one; the player start point.
+  - `sign` — requires `text` (string, ≤ 500 chars).
+  - `door` — optional `open` (bool); blocks its tile while closed.
+  - `item` — requires `itemId` (`apple` | `coin`), optional `quantity` (int).
+  - `sign` and `door` may carry `placeCategory` (one of `PLACE_CATEGORIES`, e.g. `cafe`, `pg`)
+    and optional `placeName` (≤ 80 chars) to show an icon/name and richer prompts.
+- Tilesets must be embedded in the map, 32×32 tiles, CSV/array layer encoding.
+- Optional object layer `roads`: Tiled **polylines** drawn as smooth vector roads between the
+  ground and decor layers (visual only — walkability still comes from the tiles). Properties:
+  `surface` (`asphalt` | `concrete` | `dirt`), `width` (px), and optional `centerLine`,
+  `capStart`, `capEnd` (bool). Validated by `parseRoads`.
+
+## Art & credits
+
+All art, the UI and the heading font come from [Kenney](https://kenney.nl) (CC0 1.0, public
+domain — credit appreciated, not required):
+
+| Pack                                                                    | Used for                                                                               |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [Roguelike Modern City](https://kenney.nl/assets/roguelike-modern-city) | ground, building facades & roofs, awnings, trees, carts, cars, ATMs, fuel pumps, doors |
+| [RPG Urban Pack](https://kenney.nl/assets/rpg-urban-pack)               | animated characters, water                                                             |
+| [UI Pack](https://kenney.nl/assets/ui-pack)                             | panels, buttons, key caps, map frame                                                   |
+| [Kenney Fonts](https://kenney.nl/assets/kenney-fonts)                   | "Kenney Future" headings                                                               |
+
+The source packs live in `tools/vendor/kenney` (with their licence files). `npm run
+assets:generate` stitches them into the game's 32 px tileset (16 px art scaled 2x), builds 4
+autotiled roof styles, the character sheet, the start-screen backdrop and copies the UI images
+and font. A few interior tiles (furniture, carpets), the place icons, the plaster facades with
+grilled windows and the solar panels are hand-drawn on the same 16 px grid (scaled 2x) so they
+match Kenney's pixels; tile ids are defined in `packages/shared/src/world/tileset.ts` (shared by
+the pipeline and the map editor).
+
+Buildings are drawn in Kenney's ¾ view: roofs cover the building, the south facade (with doors,
+shop windows and awnings) stays visible, and a building's roof fades away while you're inside.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Security](docs/SECURITY.md)
+
+## Roadmap
+
+1. ✅ **Foundation** — monorepo, tooling, CI, tile map, movement & collision, interactions, HUD.
+2. ✅ **Real-world areas** — OpenStreetMap importer, area picker (DLF Cyber City, Hyderabad).
+3. ✅ **Map editor** — design, save, import/export and play custom maps in the browser.
+4. ✅ **Street life** — street scenery, roadside stalls, people working and walking, conversations.
+5. ✅ **Day/night & festivals** — selectable time of day with lighting; Christmas celebration.
+6. ✅ **Multiplayer** — Colyseus authoritative server, client prediction, shared world clock.
+   Next: text chat.
+7. **Accounts & persistence** — auth, PostgreSQL (players, inventory, shared custom maps), Redis.
+8. **Living world** — NPC daily schedules (home → work → home), more festivals (Diwali, Sankranti, Bonalu), trading with vendors.
+9. **Voice** — LiveKit proximity voice chat with server-issued tokens.
+10. **Scale** — zones/rooms, interest management, horizontal scaling.
+11. **Polish & moderation** — economy, jobs, reporting/muting tools.

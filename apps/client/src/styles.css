@@ -1,0 +1,171 @@
+@font-face {
+  font-family: 'Kenney Future';
+  src: url('/assets/fonts/KenneyFuture.ttf') format('truetype');
+  font-display: block;
+}
+
+html,
+body,
+#game-root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #1b1d23;
+}
+
+canvas {
+  display: block;
+  image-rendering: pixelated;
+}
+
+/* ---- Modal forms (map editor): Kenney UI art via border-image ---- */
+
+.ls-dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #33364a;
+  font:
+    15px 'Segoe UI',
+    system-ui,
+    -apple-system,
+    Roboto,
+    'Helvetica Neue',
+    Arial,
+    sans-serif;
+  overflow: visible;
+}
+
+.ls-dialog::backdrop {
+  background: rgb(16 18 24 / 60%);
+}
+
+.ls-dialog__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 14px 8px;
+  border-style: solid;
+  border-width: 8px 8px 12px;
+  border-image: url('/assets/ui/panel-depth.png') 8 8 12 fill / 8px 8px 12px stretch;
+  image-rendering: pixelated;
+}
+
+.ls-dialog__title {
+  margin: 0;
+  font:
+    20px 'Kenney Future',
+    'Trebuchet MS',
+    sans-serif;
+  color: #33364a;
+}
+
+.ls-dialog__message {
+  margin: 0;
+  color: #6b6f85;
+  white-space: pre-line;
+  line-height: 1.4;
+}
+
+.ls-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ls-field--checkbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.ls-field__label {
+  font:
+    12px 'Kenney Future',
+    'Trebuchet MS',
+    sans-serif;
+  color: #6b6f85;
+}
+
+.ls-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 9px;
+  border: 2px solid #c9ced8;
+  border-radius: 4px;
+  background: #fff;
+  color: #33364a;
+  font: inherit;
+}
+
+textarea.ls-input {
+  resize: vertical;
+  min-height: 72px;
+}
+
+.ls-input:focus,
+.ls-checkbox:focus-visible {
+  outline: 2px solid #1c9fd7;
+  outline-offset: 1px;
+  border-color: #1c9fd7;
+}
+
+.ls-checkbox {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: #1c9fd7;
+}
+
+.ls-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.ls-btn {
+  min-width: 84px;
+  padding: 3px 12px 1px;
+  border-style: solid;
+  border-width: 8px 8px 12px;
+  border-image: url('/assets/ui/button-blue.png') 8 8 12 fill / 8px 8px 12px stretch;
+  background: transparent;
+  color: #fff;
+  font:
+    14px 'Kenney Future',
+    'Trebuchet MS',
+    sans-serif;
+  cursor: pointer;
+  image-rendering: pixelated;
+}
+
+.ls-btn--grey {
+  border-image-source: url('/assets/ui/button-grey.png');
+  color: #33364a;
+}
+
+.ls-btn--yellow {
+  border-image-source: url('/assets/ui/button-yellow.png');
+  color: #33364a;
+}
+
+.ls-btn--left {
+  margin-right: auto;
+}
+
+.ls-btn:hover {
+  filter: brightness(1.06);
+}
+
+.ls-btn:active {
+  transform: translateY(2px);
+}
+
+.ls-btn:focus-visible {
+  outline: 2px solid #1c9fd7;
+  outline-offset: 2px;
+}

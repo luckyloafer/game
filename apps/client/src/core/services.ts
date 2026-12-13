@@ -1,0 +1,95 @@
+import type { Environment, ItemId, PlaceCategory } from '@lifesim/shared';
+import { MapLibrary } from '../storage/MapLibrary';
+import { AreaRegistry } from './AreaRegistry';
+import { EnvironmentStore } from './EnvironmentStore';
+import { ProfileStore } from './ProfileStore';
+import { TypedEventBus } from './TypedEventBus';
+
+export type ConnectionStatus = 'online' | 'reconnecting' | 'offline';
+
+/** Events flowing between the world simulation and the UI layer. */
+export interface GameEventMap {
+  'area-entered': {
+    readonly name: string;
+    readonly attribution: string | null;
+    /** HUD label for the M key, e.g. "Areas" or "Editor". */
+    readonly exitLabel: string;
+  };
+  'inventory-changed': { readonly items: Partial<Record<ItemId, number>> };
+  'prompt-changed': { readonly text: string | null };
+  'dialog-opened': { readonly title: string | null; readonly text: string };
+  'dialog-closed': null;
+  toast: { readonly text: string };
+  /** UI finished subscribing; the world should re-publish its current state. */
+  'ui-ready': null;
+  /** Overview texture of the current area (1 px per tile) for the minimap / world map. */
+  'minimap-ready': {
+    readonly textureKey: string;
+    readonly widthTiles: number;
+    readonly heightTiles: number;
+  };
+  /** Player and camera view in world px; sent whenever either changes. */
+  'view-changed': {
+    readonly player: { readonly x: number; readonly y: number };
+    readonly view: {
+      readonly x: number;
+      readonly y: number;
+      readonly width: number;
+      readonly height: number;
+    };
+    readonly worldWidth: number;
+    readonly worldHeight: number;
+  };
+  'zoom-changed': { readonly zoom: number };
+  /** Named / categorised places of the current area, for the world map (world px). */
+  'places-ready': {
+    readonly places: readonly {
+      readonly x: number;
+      readonly y: number;
+      readonly category: PlaceCategory;
+      readonly name: string | null;
+    }[];
+  };
+  /** UI → world: zoom one step in (+1) or out (-1), or reset to the default (0). */
+  'zoom-requested': { readonly step: -1 | 0 | 1 };
+  /** UI → world: teleport the player as close as possible to this point (world px). */
+  'teleport-requested': { readonly x: number; readonly y: number };
+  /** World → UI: toggle the full-screen map. */
+  'map-toggle-requested': null;
+  /** UI → world: the full-screen map opened/closed (world pauses movement while open). */
+  'map-visibility-changed': { readonly open: boolean };
+  /** Map + UI: the world's time of day and festival, and who controls it. */
+  'world-environment': {
+    readonly env: Environment;
+    /** Online the shared clock rules (minutes after midnight in Hyderabad); null offline. */
+    readonly clockMinute: number | null;
+  };
+  /** UI → world: the player asked to change the time of day or switch Christmas. */
+  'environment-change-requested': { readonly kind: 'time' | 'christmas' };
+  /** World → UI: who you are and whether you are connected. */
+  'player-status': { readonly name: string; readonly connection: ConnectionStatus };
+  /** The player's own choice of time of day / festival changed (used offline). */
+  'environment-changed': Environment;
+}
+
+export interface GameServices {
+  readonly bus: TypedEventBus<GameEventMap>;
+  readonly areas: AreaRegistry;
+  /** Maps made in the editor, saved in this browser. */
+  readonly library: MapLibrary;
+  /** Day/evening/night and Christmas chosen by the player (offline play). */
+  readonly environment: EnvironmentStore;
+  /** The player's display name. */
+  readonly profile: ProfileStore;
+}
+
+export function createServices(): GameServices {
+  const bus = new TypedEventBus<GameEventMap>();
+  return {
+    bus,
+    areas: new AreaRegistry(),
+    library: new MapLibrary(),
+    environment: new EnvironmentStore(bus),
+    profile: new ProfileStore(),
+  };
+}

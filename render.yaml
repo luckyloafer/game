@@ -1,0 +1,41 @@
+# Render Blueprint: one web service runs the game server and serves the game itself, so the
+# page and the server share an origin (no extra URLs to configure).
+# Deploy: Render Dashboard → New → Blueprint → pick this repository.
+services:
+  - type: web
+    name: lifesim
+    runtime: node
+    # free: sleeps after 15 min without visitors (the next visit takes ~1 min to wake it).
+    # Use starter or above for an always-on world.
+    plan: free
+    # Closest Render region to Hyderabad.
+    region: singapore
+    branch: main
+    buildCommand: >-
+      npm ci --include=dev --ignore-scripts &&
+      npm run build --workspace @lifesim/client &&
+      npm run build --workspace @lifesim/server
+    startCommand: node apps/server/dist/main.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Render routes traffic to this interface; PORT is provided by Render.
+      - key: HOST
+        value: 0.0.0.0
+      # Serve the built game from this service (maps are read from the same folder).
+      - key: CLIENT_DIR
+        value: apps/client/dist
+      # The client build connects to the server that served it.
+      - key: VITE_GAME_SERVER_URL
+        value: same-origin
+      # Render sits behind Cloudflare, which sets this to the real visitor address and does
+      # not let clients forge it (X-Forwarded-For can be forged on Render).
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      # Allowed browser origins default to this service's own URL (RENDER_EXTERNAL_URL).
+      # Add custom domains here, comma-separated, if you use any:
+      # - key: ALLOWED_ORIGINS
+      #   value: https://play.example.com
+      - key: LOG_LEVEL
+        value: info

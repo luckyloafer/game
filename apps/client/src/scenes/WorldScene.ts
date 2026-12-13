@@ -1,0 +1,814 @@
+import Phaser from 'phaser';
+import {
+  createCollisionGrid,
+  findInteractionTarget,
+  formatClock,
+  hasLineOfSight,
+  INTERACTION,
+  ITEMS,
+  MapParseError,
+  mapAssetPath,
+  npcRole,
+  parseRoads,
+  parseWorldMap,
+  placeTitle,
+  RoadLayerError,
+  setDoorOpen,
+  stepPlayer,
+  TIME_OF_DAY_LABELS,
+  tileCentre,
+  tileOf,
+  type AreaDefinition,
+  type CollisionGrid,
+  type DoorInteractable,
+  type Environment,
+  type Interactable,
+  type ItemId,
+  type MoveInput,
+  type NpcProfile,
+  type RoadPath,
+  type WorldContent,
+  type WorldMapData,
+} from '@lifesim/shared';
+import { AssetKeys, mapCacheKey, TILED_TILESET_NAME } from '../config/assets';
+import { Depth, SceneKeys } from '../config/constants';
+import { GAME_SERVER_URL } from '../config/server';
+import type { ConnectionStatus, GameServices } from '../core/services';
+import { defaultZoomIndex, stepZoomIndex, ZOOM_LEVELS } from '../core/viewport';
+import { Player } from '../entities/Player';
+import { InputPredictor } from '../net/InputPredictor';
+import { LocalSession } from '../net/LocalSession';
+import { OnlineSession } from '../net/OnlineSession';
+import type { NpcLive, SessionListener, WorldSession } from '../net/WorldSession';
+import { Atmosphere } from '../systems/Atmosphere';
+import { ChristmasDecor } from '../systems/ChristmasDecor';
+import { InputController, type ZoomStep } from '../systems/InputController';
+import { InteractableViews } from '../systems/InteractableViews';
+import { ensureMinimapTexture } from '../systems/minimapTexture';
+import { NpcViews } from '../systems/NpcViews';
+import { PlaceMarkers } from '../systems/PlaceMarkers';
+import { RemotePlayerViews } from '../systems/RemotePlayerViews';
+import { drawRoads } from '../systems/RoadRenderer';
+import { RoofFader } from '../systems/RoofFader';
+import { uiTextStyle } from '../ui/theme';
+
+type Mode = 'explore' | 'dialog' | 'map';
+
+/** Ignore wheel events closer together than this, so trackpads don't zoom through every level. */
+const WHEEL_ZOOM_COOLDOWN_MS = 150;
+
+const NO_KEYS: MoveInput = { up: false, down: false, left: false, right: false };
+
+/** A map made in the editor: played from the library, or play-tested straight from the editor. */
+export interface CustomWorldData {
+  readonly name: string;
+  readonly attribution: string | null;
+  /** Tiled JSON — validated by parseWorldMap/parseRoads like any other map. */
+  readonly json: unknown;
+  readonly returnTo: 'library' | 'editor';
+}
+
+export type WorldSceneData = { readonly areaId: string } | { readonly custom: CustomWorldData };
+
+interface WorldSource {
+  readonly name: string;
+  readonly attribution: string | null;
+  readonly mapKey: string;
+  readonly minimapKey: string;
+  readonly area?: AreaDefinition;
+  readonly custom?: CustomWorldData;
+}
+
+/** Cache keys for custom maps; they never collide with area keys ("map:<id>"). */
+const CUSTOM_MAP_KEY = 'custom-map:play';
+const CUSTOM_MINIMAP_KEY = 'custom-minimap:play';
+
+const EXIT_LABELS = { area: 'Areas', library: 'My maps', editor: 'Editor' } as const;
+
+const LAYERS = [
+  { name: 'ground', depth: Depth.GROUND, optional: false },
+  { name: 'decor', depth: Depth.DECOR, optional: false },
+  { name: 'roofs', depth: Depth.ROOFS, optional: true },
+  { name: 'above', depth: Depth.ABOVE, optional: false },
+] as const;
+
+/** A person the player could talk to right now. */
+interface PersonTarget {
+  readonly profile: NpcProfile;
+  readonly live: NpcLive;
+  readonly position: { readonly x: number; readonly y: number };
+}
+
+/** Prompt text shown next to the [E] key cap in the HUD. */
+function promptFor(target: Interactable, doorOpen: boolean): string {
+  const place = target.place;
+  switch (target.kind) {
+    case 'sign':
+      if (!place) return 'Read sign';
+      return place.category === 'stall' || place.category === 'food' || place.category === 'cafe'
+        ? `Visit ${placeTitle(place)}`
+        : `Read · ${placeTitle(place)}`;
+    case 'door': {
+      const action = doorOpen ? 'Close door' : 'Open door';
+      return place ? `${action} · ${placeTitle(place)}` : action;
+    }
+    case 'item':
+      return `Pick up ${ITEMS[target.itemId].name}`;
+  }
+}
+
+/**
+ * One area on screen. The world itself (movement rules, doors, items, people, the clock) is
+ * owned by a session: the game server online, or the same simulation in the browser for maps
+ * being play-tested offline. This scene renders the session's state, predicts the local
+ * player's movement and sends the player's intents.
+ */
+export class WorldScene extends Phaser.Scene {
+  private source: WorldSource | undefined;
+  private loadFailed = false;
+  /** Collision mirror for predicting the local player (doors and decorations kept in sync). */
+  private grid!: CollisionGrid;
+  private player!: Player;
+  private controls: InputController | undefined;
+  private session: WorldSession | undefined;
+  private predictor = new InputPredictor();
+  private views: InteractableViews | undefined;
+  private npcViews: NpcViews | undefined;
+  private remoteViews: RemotePlayerViews | undefined;
+  /** The world is attached and running. */
+  private ready = false;
+  /** The connection was lost; any key returns to the area list. */
+  private lost = false;
+  private mode: Mode = 'explore';
+  private currentTarget: Interactable | undefined;
+  private currentNpc: PersonTarget | undefined;
+  private lastPrompt: string | null = null;
+  private minimapKey: string | null = null;
+  private markers: PlaceMarkers | undefined;
+  private mapData: WorldMapData | undefined;
+  private doors = new Map<number, DoorInteractable>();
+  private zoomIndex = 0;
+  private userZoomed = false;
+  private lastWheelZoomAt = 0;
+  private lastView = '';
+  private roofFader: RoofFader | undefined;
+  private lastTileKey = '';
+  /** Person the player asked to talk to (until their answer arrives). */
+  private pendingTalk: number | null = null;
+  /** Person the player is talking to while the dialog is open. */
+  private talkingTo: number | null = null;
+  private atmosphere: Atmosphere | undefined;
+  private decor: ChristmasDecor | undefined;
+  private env: Environment | null = null;
+  private clockMinute: number | null = null;
+  private items: Partial<Record<ItemId, number>> = {};
+  private connection: 'online' | 'reconnecting' = 'online';
+  /** Bumped on every (re)start, so a connection finishing late can't attach to a newer visit. */
+  private generation = 0;
+
+  constructor(private readonly services: GameServices) {
+    super({ key: SceneKeys.WORLD });
+  }
+
+  init(data: Partial<{ areaId: unknown; custom: CustomWorldData }>): void {
+    this.source = undefined;
+    if (data.custom) {
+      const { custom } = data;
+      this.source = {
+        name: custom.name,
+        attribution: custom.attribution,
+        mapKey: CUSTOM_MAP_KEY,
+        minimapKey: CUSTOM_MINIMAP_KEY,
+        custom,
+      };
+    } else if (typeof data.areaId === 'string') {
+      const area = this.services.areas.get(data.areaId);
+      if (area) {
+        this.source = {
+          name: area.name,
+          attribution: area.attribution ?? null,
+          mapKey: mapCacheKey(area.id),
+          minimapKey: `minimap:${area.id}`,
+          area,
+        };
+      }
+    }
+    this.generation++;
+    this.loadFailed = false;
+    this.ready = false;
+    this.lost = false;
+    this.markers = undefined;
+    this.mapData = undefined;
+    // Objects from a previous visit were destroyed with the scene.
+    this.session = undefined;
+    this.views = undefined;
+    this.atmosphere = undefined;
+    this.decor = undefined;
+    this.npcViews = undefined;
+    this.remoteViews = undefined;
+    this.env = null;
+    this.clockMinute = null;
+    this.items = {};
+    this.connection = 'online';
+  }
+
+  preload(): void {
+    const area = this.source?.area;
+    if (!area || this.cache.tilemap.exists(mapCacheKey(area.id))) return;
+
+    const { width, height } = this.scale;
+    const label = this.add
+      .text(width / 2, height / 2, `Loading ${area.name}…`, uiTextStyle())
+      .setOrigin(0.5);
+    const onProgress = (progress: number) => {
+      label.setText(`Loading ${area.name}… ${Math.round(progress * 100)}%`);
+    };
+    const onError = () => {
+      this.loadFailed = true;
+    };
+    this.load.on(Phaser.Loader.Events.PROGRESS, onProgress);
+    this.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+    this.load.once(Phaser.Loader.Events.COMPLETE, () => {
+      this.load.off(Phaser.Loader.Events.PROGRESS, onProgress);
+      this.load.off(Phaser.Loader.Events.FILE_LOAD_ERROR, onError);
+      label.destroy();
+    });
+    this.load.tilemapTiledJSON(mapCacheKey(area.id), mapAssetPath(area.id));
+  }
+
+  create(): void {
+    const source = this.source;
+    if (!source) {
+      this.scene.start(SceneKeys.AREA_SELECT);
+      return;
+    }
+
+    const controls = new InputController(this.input.keyboard);
+    this.controls = controls;
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      controls.destroy();
+      this.controls = undefined;
+      this.session?.dispose();
+      this.session = undefined;
+    });
+
+    if (source.custom) {
+      // Custom maps change between plays: always start from a fresh cache entry and minimap.
+      const clear = () => {
+        if (this.cache.tilemap.exists(source.mapKey)) this.cache.tilemap.remove(source.mapKey);
+        if (this.textures.exists(source.minimapKey)) this.textures.remove(source.minimapKey);
+      };
+      clear();
+      this.cache.tilemap.add(source.mapKey, {
+        format: Phaser.Tilemaps.Formats.TILED_JSON,
+        data: source.custom.json,
+      });
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, clear);
+    }
+
+    const loaded = this.loadFailed ? undefined : this.loadMapData(source);
+    if (!loaded) {
+      if (this.loadFailed) this.showError(`Could not download the map for ${source.name}.`);
+      return;
+    }
+    const { map: mapData, roads } = loaded;
+
+    let built: ReturnType<WorldScene['buildTilemap']>;
+    try {
+      built = this.buildTilemap(source);
+    } catch (error: unknown) {
+      // e.g. a hand-edited map without the game's tileset or layers. Report it instead of
+      // letting the exception stop Phaser's frame loop.
+      console.error(`Failed to build map "${source.name}"`, error);
+      this.children.removeAll(true);
+      this.showError(`${source.name} could not be opened.\n\nThe map file is invalid.`);
+      return;
+    }
+    const { map, tileset, roofs } = built;
+    drawRoads(this, roads, Depth.ROADS);
+    this.grid = createCollisionGrid(mapData);
+    this.mapData = mapData;
+    this.doors = new Map(
+      mapData.interactables.flatMap((it) => (it.kind === 'door' ? [[it.id, it] as const] : [])),
+    );
+    this.markers = new PlaceMarkers(this, mapData.interactables);
+    this.player = new Player(this, mapData.spawn, AssetKeys.PLAYER);
+    this.predictor = new InputPredictor();
+    this.atmosphere = new Atmosphere(this, map, tileset);
+    this.mode = 'explore';
+    this.currentTarget = undefined;
+    this.currentNpc = undefined;
+    this.pendingTalk = null;
+    this.talkingTo = null;
+    this.lastPrompt = null;
+    this.lastView = '';
+    const atmosphere = this.atmosphere;
+    this.roofFader = roofs
+      ? new RoofFader(this, roofs, (tiles) => {
+          atmosphere.setFadedTiles(tiles);
+        })
+      : undefined;
+    this.lastTileKey = '';
+    this.minimapKey = source.minimapKey;
+    try {
+      ensureMinimapTexture(this, this.minimapKey, map, tileset, roads);
+    } catch (error: unknown) {
+      // The minimap is a convenience; the game stays playable without it.
+      console.error('Could not build the minimap', error);
+      this.minimapKey = null;
+    }
+
+    this.setupCamera();
+    this.subscribe();
+    this.scene.launch(SceneKeys.UI);
+
+    const content: WorldContent = { map: mapData, roads };
+    if (source.area) {
+      void this.connect(source.area, content);
+    } else {
+      this.attach(this.offlineSession(content));
+    }
+  }
+
+  override update(_time: number, deltaMs: number): void {
+    const controls = this.controls;
+    if (!controls) return;
+    // Changing area works even when the map failed to load, so the player is never stuck.
+    if (controls.consumeChangeArea()) {
+      this.changeArea();
+      return;
+    }
+    if (this.lost) {
+      if (controls.consumeInteract() || controls.consumeCancel()) this.changeArea();
+      return;
+    }
+    const session = this.session;
+    if (!this.ready || !session) return;
+    const { bus } = this.services;
+    const zoomStep = controls.consumeZoom();
+    if (zoomStep !== null) this.applyZoomStep(zoomStep);
+    if (controls.consumeToggleMap() && this.mode !== 'dialog')
+      bus.emit('map-toggle-requested', null);
+    const interactPressed = controls.consumeInteract();
+    const cancelPressed = controls.consumeCancel();
+    if (controls.consumeTimeOfDay() && this.mode !== 'dialog') this.requestEnvironment('time');
+    if (controls.consumeChristmas() && this.mode !== 'dialog') this.requestEnvironment('christmas');
+
+    // Predict the local player, then let the authority have the final word.
+    const input = this.mode === 'explore' ? controls.readMove() : NO_KEYS;
+    const frames = this.predictor.frames(input, deltaMs);
+    this.player.applyFrames(frames, this.grid);
+    session.sendInputs(frames);
+    session.update(deltaMs);
+    const authority = session.self();
+    if (authority) {
+      const corrected = this.predictor.reconcile(authority, (from, f) =>
+        stepPlayer(from, f.keys, f.dt, this.grid),
+      );
+      if (corrected) this.player.correct(corrected);
+    }
+
+    this.npcViews?.update(this.player.position);
+    this.remoteViews?.update(session.others());
+    this.atmosphere?.update(this.player.position);
+
+    if (this.mode === 'map') {
+      if (cancelPressed) bus.emit('map-toggle-requested', null);
+      this.publishView();
+      return;
+    }
+    if (this.mode === 'dialog') {
+      if (interactPressed || cancelPressed) bus.emit('dialog-closed', null);
+      return;
+    }
+
+    this.updateTarget();
+    if (interactPressed && this.currentNpc) {
+      this.pendingTalk = this.currentNpc.profile.id;
+      session.talk(this.currentNpc.profile.id);
+    } else if (interactPressed && this.currentTarget) {
+      this.pendingTalk = null;
+      session.interact(this.currentTarget.id);
+    }
+    this.publishView();
+  }
+
+  /** Joins the area on the game server; without a server the area is played offline. */
+  private async connect(area: AreaDefinition, content: WorldContent): Promise<void> {
+    const { bus, profile } = this.services;
+    const generation = this.generation;
+    bus.emit('toast', { text: 'Connecting to the game server…' });
+    let session: WorldSession;
+    try {
+      session = await OnlineSession.connect(GAME_SERVER_URL, {
+        areaId: area.id,
+        name: profile.name,
+      });
+    } catch (error: unknown) {
+      console.warn('Playing offline: could not join the game server', error);
+      session = this.offlineSession(content);
+      bus.emit('toast', { text: "Couldn't reach the game server: playing offline." });
+    }
+    // The player may have left while we were connecting.
+    if (generation !== this.generation || !this.sys.isActive() || this.session) {
+      session.dispose();
+      return;
+    }
+    this.attach(session);
+  }
+
+  private offlineSession(content: WorldContent): LocalSession {
+    return new LocalSession(content, this.services.environment.get(), this.services.profile.name);
+  }
+
+  /** Builds everything that depends on the world's state, then starts playing. */
+  private attach(session: WorldSession): void {
+    const mapData = this.mapData;
+    const atmosphere = this.atmosphere;
+    if (!mapData || !atmosphere) return;
+    this.session = session;
+    this.decor = new ChristmasDecor(this, session.christmas, this.grid, atmosphere);
+    session.start(this.listener());
+    for (const door of this.doors.values()) {
+      setDoorOpen(this.grid, door, session.isDoorOpen(door.id));
+    }
+    this.views = new InteractableViews(
+      this,
+      mapData.interactables.filter((it) => it.kind !== 'item' || !session.isCollected(it.id)),
+      (id) => session.isDoorOpen(id),
+    );
+    this.npcViews =
+      session.people.length > 0
+        ? new NpcViews(this, session.people, (id) => session.npc(id))
+        : undefined;
+    this.remoteViews = new RemotePlayerViews(this);
+    const zoom = ZOOM_LEVELS[this.zoomIndex] ?? 1;
+    this.npcViews?.setZoom(zoom);
+    this.remoteViews.setZoom(zoom);
+    const self = session.self();
+    if (self) this.player.correct({ x: self.x, y: self.y });
+    this.ready = true;
+    this.publishState();
+  }
+
+  private listener(): SessionListener {
+    const { bus } = this.services;
+    return {
+      dialog: (message) => {
+        this.mode = 'dialog';
+        this.player.idle();
+        this.talkingTo = this.pendingTalk;
+        this.pendingTalk = null;
+        this.npcViews?.setHighlight(undefined);
+        bus.emit('dialog-opened', message);
+      },
+      toast: (text) => {
+        this.pendingTalk = null;
+        bus.emit('toast', { text });
+      },
+      inventory: (items) => {
+        this.items = items;
+        bus.emit('inventory-changed', { items });
+      },
+      door: (id, open) => {
+        const door = this.doors.get(id);
+        if (door) setDoorOpen(this.grid, door, open);
+        this.views?.refreshDoor(id);
+        this.updateTarget(true);
+      },
+      collected: (id) => {
+        this.views?.removeItem(id);
+        this.updateTarget(true);
+      },
+      environment: (env, clockMinute) => {
+        this.applyEnvironment(env, clockMinute);
+      },
+      connection: (state) => {
+        this.connection = state;
+        bus.emit('toast', {
+          text: state === 'online' ? 'Reconnected' : 'Connection lost. Reconnecting…',
+        });
+        this.publishStatus();
+      },
+      disconnected: () => {
+        this.onDisconnected();
+      },
+    };
+  }
+
+  private subscribe(): void {
+    const { bus } = this.services;
+    const subscriptions = [
+      bus.on('dialog-closed', () => {
+        this.mode = 'explore';
+        if (this.talkingTo !== null) {
+          this.session?.endTalk();
+          this.talkingTo = null;
+        }
+      }),
+      bus.on('ui-ready', () => {
+        this.publishState();
+      }),
+      bus.on('teleport-requested', ({ x, y }) => {
+        if (this.ready && this.mode !== 'dialog') this.session?.teleport(x, y);
+      }),
+      bus.on('zoom-requested', ({ step }) => {
+        this.applyZoomStep(step);
+      }),
+      bus.on('environment-change-requested', ({ kind }) => {
+        this.requestEnvironment(kind);
+      }),
+      bus.on('environment-changed', (env) => {
+        // The player's own choice only rules offline; online the world clock does.
+        if (this.session instanceof LocalSession) this.session.setEnvironment(env);
+      }),
+      bus.on('map-visibility-changed', ({ open }) => {
+        if (open && this.mode === 'explore') this.mode = 'map';
+        else if (!open && this.mode === 'map') this.mode = 'explore';
+        if (open) this.player.idle();
+      }),
+    ];
+    const onWheel = (_p: unknown, _over: unknown, _dx: number, dy: number) => {
+      const now = this.time.now;
+      if (dy === 0 || now - this.lastWheelZoomAt < WHEEL_ZOOM_COOLDOWN_MS) return;
+      this.lastWheelZoomAt = now;
+      this.applyZoomStep(dy > 0 ? -1 : 1);
+    };
+    this.input.on(Phaser.Input.Events.POINTER_WHEEL, onWheel);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      for (const off of subscriptions) off();
+      this.input.off(Phaser.Input.Events.POINTER_WHEEL, onWheel);
+    });
+  }
+
+  /** N / X keys and the HUD buttons: offline they change the world, online they explain. */
+  private requestEnvironment(kind: 'time' | 'christmas'): void {
+    if (!this.ready) return;
+    if (this.session instanceof LocalSession) {
+      if (kind === 'time') this.services.environment.cycleTimeOfDay();
+      else this.services.environment.toggleChristmas();
+      return;
+    }
+    const clock = this.clockMinute === null ? '' : ` It's ${formatClock(this.clockMinute)} there.`;
+    const text =
+      kind === 'time'
+        ? `Online, day and night follow the clock in Hyderabad.${clock}`
+        : 'Online, Christmas is celebrated all through December.';
+    this.services.bus.emit('toast', { text });
+  }
+
+  private onDisconnected(): void {
+    this.ready = false;
+    this.lost = true;
+    this.session?.dispose();
+    this.session = undefined;
+    this.player.idle();
+    this.publishStatus();
+    this.services.bus.emit('dialog-opened', {
+      title: 'Disconnected',
+      text: 'Lost the connection to the game server.\n\nPress E to go back to the areas.',
+    });
+  }
+
+  /** Named places for the world map; the Christmas celebration is listed while it is on. */
+  private publishPlaces(): void {
+    const places = (this.mapData?.interactables ?? []).flatMap((it) =>
+      it.place && it.place.category !== 'house'
+        ? [{ x: it.position.x, y: it.position.y, ...it.place }]
+        : [],
+    );
+    const tree = this.session?.christmas.tree;
+    if (tree && this.env?.christmas) {
+      places.push({ ...tileCentre(tree), category: 'community', name: 'Christmas celebration' });
+    }
+    this.services.bus.emit('places-ready', { places });
+  }
+
+  /** Lighting and decorations for the world's time of day and festival. */
+  private applyEnvironment(env: Environment, clockMinute: number | null): void {
+    const previous = this.env;
+    this.env = env;
+    this.clockMinute = clockMinute;
+    this.atmosphere?.setTimeOfDay(env.timeOfDay);
+    this.decor?.setEnabled(env.christmas);
+    this.updateTarget(true);
+    const { bus } = this.services;
+    bus.emit('world-environment', { env, clockMinute });
+    if (previous?.christmas !== env.christmas) this.publishPlaces();
+    if (!previous) return;
+    if (previous.christmas !== env.christmas) {
+      bus.emit('toast', {
+        text: env.christmas
+          ? 'Merry Christmas! Find the big tree and Santa.'
+          : 'Christmas decorations off',
+      });
+    } else if (previous.timeOfDay !== env.timeOfDay) {
+      bus.emit('toast', { text: TIME_OF_DAY_LABELS[env.timeOfDay] });
+    }
+  }
+
+  private applyZoomStep(step: ZoomStep): void {
+    if (step === 0) {
+      this.userZoomed = false;
+      this.zoomIndex = defaultZoomIndex(this.scale.width, this.scale.height);
+    } else {
+      this.userZoomed = true;
+      this.zoomIndex = stepZoomIndex(this.zoomIndex, step);
+    }
+    this.applyZoom();
+  }
+
+  private applyZoom(): void {
+    const zoom = ZOOM_LEVELS[this.zoomIndex] ?? 1;
+    this.cameras.main.setZoom(zoom);
+    this.markers?.setZoom(zoom);
+    this.npcViews?.setZoom(zoom);
+    this.remoteViews?.setZoom(zoom);
+    this.services.bus.emit('zoom-changed', { zoom });
+  }
+
+  /** Sends player + camera view to the UI (minimap) when they change. */
+  private publishView(force = false): void {
+    const tile = tileOf(this.player.position);
+    const tileKey = `${tile.x},${tile.y}`;
+    if (tileKey !== this.lastTileKey) {
+      this.lastTileKey = tileKey;
+      this.roofFader?.update(tile.x, tile.y);
+    }
+    const view = this.cameras.main.worldView;
+    const { x, y } = this.player.position;
+    const key = [x, y, view.x, view.y, view.width, view.height].map(Math.round).join(',');
+    if (!force && key === this.lastView) return;
+    this.lastView = key;
+    this.services.bus.emit('view-changed', {
+      player: { x, y },
+      view: { x: view.x, y: view.y, width: view.width, height: view.height },
+      worldWidth: this.grid.widthPx,
+      worldHeight: this.grid.heightPx,
+    });
+  }
+
+  private changeArea(): void {
+    this.scene.stop(SceneKeys.UI);
+    const returnTo = this.source?.custom?.returnTo;
+    if (returnTo === 'editor') {
+      // The editor slept during the play-test; wake it with its undo history intact.
+      this.session?.dispose();
+      this.session = undefined;
+      this.scene.wake(SceneKeys.EDITOR);
+      this.scene.wake(SceneKeys.EDITOR_UI);
+      this.scene.stop();
+    } else if (returnTo === 'library') {
+      this.scene.start(SceneKeys.MAP_LIBRARY);
+    } else {
+      this.scene.start(SceneKeys.AREA_SELECT);
+    }
+  }
+
+  private loadMapData(source: WorldSource): { map: WorldMapData; roads: RoadPath[] } | undefined {
+    const cached: unknown = this.cache.tilemap.get(source.mapKey);
+    const raw =
+      typeof cached === 'object' && cached !== null && 'data' in cached ? cached.data : undefined;
+    try {
+      return { map: parseWorldMap(raw), roads: parseRoads(raw) };
+    } catch (error: unknown) {
+      console.error(`Failed to parse map "${source.name}"`, error);
+      const invalid = error instanceof MapParseError || error instanceof RoadLayerError;
+      const detail = invalid ? '\n\nThe map file is invalid.' : '';
+      this.showError(`${source.name} could not be opened.${detail}`);
+      return undefined;
+    }
+  }
+
+  private showError(message: string): void {
+    const { width, height } = this.scale;
+    const exit = EXIT_LABELS[this.source?.custom?.returnTo ?? 'area'].toLowerCase();
+    this.add
+      .text(
+        width / 2,
+        height / 2,
+        `${message}\n\nPress M to go back to ${exit}.`,
+        uiTextStyle({ color: '#ff8a80', align: 'center' }),
+      )
+      .setOrigin(0.5);
+  }
+
+  private buildTilemap(source: WorldSource): {
+    map: Phaser.Tilemaps.Tilemap;
+    tileset: Phaser.Tilemaps.Tileset;
+    roofs: Phaser.Tilemaps.TilemapLayer | undefined;
+  } {
+    // insertNull keeps memory low on large real-world maps: empty cells are null, not Tile objects.
+    const map = this.make.tilemap({ key: source.mapKey, insertNull: true });
+    const tileset = map.addTilesetImage(TILED_TILESET_NAME, AssetKeys.TILESET_WORLD);
+    if (!tileset) throw new Error(`Tileset "${TILED_TILESET_NAME}" not found in map`);
+    let roofs: Phaser.Tilemaps.TilemapLayer | undefined;
+    for (const { name, depth, optional } of LAYERS) {
+      if (optional && map.getLayer(name) === null) continue;
+      // Phaser's typings omit it, but createLayer returns null for an unknown layer name.
+      const layer = map.createLayer(name, tileset) as Phaser.Tilemaps.TilemapLayer | null;
+      if (!layer) throw new Error(`Tile layer "${name}" not found in map`);
+      layer.setDepth(depth);
+      if (name === 'roofs') roofs = layer;
+    }
+    return { map, tileset, roofs };
+  }
+
+  private setupCamera(): void {
+    const camera = this.cameras.main;
+    camera.setBounds(0, 0, this.grid.widthPx, this.grid.heightPx);
+    camera.startFollow(this.player.sprite, true);
+    camera.setRoundPixels(true);
+
+    // Follow the screen size until the player picks a zoom; their choice persists across areas.
+    const onResize = () => {
+      if (!this.userZoomed) this.zoomIndex = defaultZoomIndex(this.scale.width, this.scale.height);
+      this.applyZoom();
+    };
+    onResize();
+    this.scale.on(Phaser.Scale.Events.RESIZE, onResize);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, onResize);
+    });
+  }
+
+  /** Pushes the full current state to the UI (initial load, or after the UI (re)subscribes). */
+  private publishState(): void {
+    const source = this.source;
+    if (!this.mapData || !source) return;
+    const { bus } = this.services;
+    bus.emit('area-entered', {
+      name: source.name,
+      attribution: source.attribution,
+      exitLabel: EXIT_LABELS[source.custom?.returnTo ?? 'area'],
+    });
+    this.publishStatus();
+    bus.emit('inventory-changed', { items: this.items });
+    bus.emit('prompt-changed', { text: this.lastPrompt });
+    bus.emit('zoom-changed', { zoom: ZOOM_LEVELS[this.zoomIndex] ?? 1 });
+    if (this.env) bus.emit('world-environment', { env: this.env, clockMinute: this.clockMinute });
+    if (this.minimapKey) {
+      bus.emit('minimap-ready', {
+        textureKey: this.minimapKey,
+        widthTiles: this.grid.widthTiles,
+        heightTiles: this.grid.heightTiles,
+      });
+    }
+    this.publishPlaces();
+    this.publishView(true);
+  }
+
+  private publishStatus(): void {
+    const connection: ConnectionStatus = this.session?.online ? this.connection : 'offline';
+    this.services.bus.emit('player-status', { name: this.services.profile.name, connection });
+  }
+
+  private updateTarget(force = false): void {
+    const session = this.session;
+    const mapData = this.mapData;
+    if (!this.ready || !session || !mapData) return;
+    const p = this.player.position;
+    const near = (q: { readonly x: number; readonly y: number }) =>
+      Math.abs(q.x - p.x) <= INTERACTION.RANGE && Math.abs(q.y - p.y) <= INTERACTION.RANGE;
+    const objects = mapData.interactables.filter(
+      (it) => near(it.position) && (it.kind !== 'item' || !session.isCollected(it.id)),
+    );
+    const object = findInteractionTarget(p, this.player.facing, objects, INTERACTION.RANGE);
+    const people: PersonTarget[] = [];
+    for (const profile of session.people) {
+      const live = session.npc(profile.id);
+      if (!live?.present || live.isTalking || !near(live.position)) continue;
+      if (!hasLineOfSight(this.grid, p, live.position)) continue;
+      people.push({ profile, live, position: live.position });
+    }
+    const person = findInteractionTarget(p, this.player.facing, people, INTERACTION.RANGE);
+    // The better of the two (in front first, then closest) wins.
+    const candidates: { position: { x: number; y: number }; person?: PersonTarget }[] = [];
+    if (object) candidates.push({ position: object.position });
+    if (person) candidates.push({ position: person.position, person });
+    const best = findInteractionTarget(p, this.player.facing, candidates, INTERACTION.RANGE);
+    const npc = best?.person;
+    const target = npc ? undefined : object;
+    if (
+      !force &&
+      target === this.currentTarget &&
+      npc?.profile.id === this.currentNpc?.profile.id
+    ) {
+      if (npc) this.npcViews?.setHighlight(npc.live);
+      return;
+    }
+    this.currentTarget = target;
+    this.currentNpc = npc;
+    this.views?.setHighlight(target);
+    this.npcViews?.setHighlight(npc?.live);
+    const prompt = npc
+      ? `Talk to ${npc.profile.name} · ${npcRole(npc.profile.role).label}`
+      : target
+        ? promptFor(target, session.isDoorOpen(target.id))
+        : null;
+    if (prompt !== this.lastPrompt) {
+      this.lastPrompt = prompt;
+      this.services.bus.emit('prompt-changed', { text: prompt });
+    }
+  }
+}
