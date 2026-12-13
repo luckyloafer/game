@@ -9,10 +9,8 @@ import {
 } from '../entities/characterAnimations';
 import type { NpcLive } from '../net/WorldSession';
 import { COLORS, labelStyle } from '../ui/theme';
+import { isNearby } from './nearby';
 
-/** Activity bubbles appear within this distance of the player (px), speech a bit further. */
-const BUBBLE_RANGE_PX = 320;
-const SPEECH_RANGE_PX = 420;
 /** Bubbles/speech float this far above the feet (px). */
 const HEAD_OFFSET = 34;
 
@@ -77,7 +75,7 @@ export class NpcViews {
     this.zoom = zoom;
   }
 
-  /** Syncs sprites with the simulation. Only people near the player get bubbles and speech. */
+  /** Syncs sprites with the simulation. Only people next to the player get bubbles and speech. */
   update(player: Vec2): void {
     for (const [id, view] of this.views) {
       const agent = this.live(id);
@@ -89,9 +87,9 @@ export class NpcViews {
         continue;
       }
       this.syncSprite(agent, view);
-      const d = Math.hypot(agent.position.x - player.x, agent.position.y - player.y);
-      this.syncBubble(agent, view, d <= BUBBLE_RANGE_PX && !agent.isTalking);
-      this.syncSpeech(agent, view, d <= SPEECH_RANGE_PX);
+      const near = isNearby(agent.position, player);
+      this.syncBubble(agent, view, near && !agent.isTalking);
+      this.syncSpeech(agent, view, near);
     }
   }
 

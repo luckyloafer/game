@@ -50,7 +50,7 @@ import {
 import { World3D } from '../city3d/World3D';
 import { Depth, entityDepth, SceneKeys } from '../config/constants';
 import { GAME_SERVER_URL } from '../config/server';
-import type { ConnectionStatus, GameServices } from '../core/services';
+import type { ConnectionStatus, GameServices, PlayerMarker } from '../core/services';
 import { defaultZoomIndex, stepZoomIndex, ZOOM_LEVELS } from '../core/viewport';
 import { Player } from '../entities/Player';
 import { InputPredictor } from '../net/InputPredictor';
@@ -70,7 +70,7 @@ import { VoiceChat } from '../net/VoiceChat';
 import { drawRoads } from '../systems/RoadRenderer';
 import { RoofFader } from '../systems/RoofFader';
 import { showForm } from '../ui/dom/FormDialog';
-import { uiTextStyle } from '../ui/theme';
+import { COLORS, labelStyle, uiTextStyle } from '../ui/theme';
 
 const GENDER_LABELS = { male: 'Male', female: 'Female' } as const;
 
@@ -104,6 +104,8 @@ const NO_KEYS: MoveInput = { up: false, down: false, left: false, right: false }
 /** Bubble key for the local player's own chat lines. */
 const SELF = '@self'; // '@' never appears in session ids
 const VOICE_UPDATE_MS = 250;
+/** How often the HUD's player list and map markers are refreshed. */
+const PLAYERS_UPDATE_MS = 250;
 
 /** A map made in the editor: played from the library, or play-tested straight from the editor. */
 export interface CustomWorldData {
@@ -222,6 +224,8 @@ export class WorldScene extends Phaser.Scene {
   /** Players whose chat and voice this player has muted (session ids). */
   private muted = new Set<string>();
   private sinceVoiceUpdate = 0;
+  private sincePlayersUpdate = 0;
+  private selfTag: Phaser.GameObjects.Text | undefined;
   private publishedPeers = 0;
   /** Bumped on every (re)start, so a connection finishing late can't attach to a newer visit. */
   private generation = 0;
@@ -362,6 +366,22 @@ export class WorldScene extends Phaser.Scene {
     );
     this.markers = new PlaceMarkers(this, mapData.interactables);
     this.player = new Player(this, mapData.spawn, AssetKeys.PLAYER);
+    this.selfTag = this.add
+      .text(
+        0,
+        0,
+        '',
+        labelStyle({
+          fontSize: '12px',
+          color: COLORS.ink,
+          backgroundColor: '#ffcf40e6',
+          padding: { x: 5, y: 2 },
+        }),
+      )
+      .setOrigin(0.5, 1)
+      .setScale(1 / (ZOOM_LEVELS[this.zoomIndex] ?? 1))
+      .setVisible(false);
+    this.sincePlayersUpdate = PLAYERS_UPDATE_MS;
     this.predictor = new InputPredictor();
     this.atmosphere = new Atmosphere(this, map, tileset);
     this.mode = 'explore';
@@ -477,9 +497,14 @@ export class WorldScene extends Phaser.Scene {
     if (!this.ready || !session) return;
     const { bus } = this.services;
     const zoomStep = controls.consumeZoom();
-    if (zoomStep !== null) this.applyZoomStep(zoomStep);
+    if (zoomStep !== null) {
+      if (this.mode === 'map') bus.emit('map-zoom-requested', { step: zoomStep });
+      else this.applyZoomStep(zoomStep);
+    }
     if (controls.consumeToggleMap() && this.mode !== 'dialog')
       bus.emit('map-toggle-requested', null);
+    if (controls.consumePlayers() && this.mode !== 'dialog')
+      bus.emit('players-toggle-requested', null);
     const interactPressed = controls.consumeInteract();
     const cancelPressed = controls.consumeCancel();
     if (controls.consumeTimeOfDay() && this.mode !== 'dialog') this.requestEnvironment('time');
@@ -512,7 +537,9 @@ export class WorldScene extends Phaser.Scene {
     }
 
     this.npcViews?.update(this.player.position);
+    this.markers?.update(this.player.position);
     this.remoteViews?.update(session.others());
+    this.updateSelfTag();
     this.atmosphere?.update(this.player.position);
     this.updateChatAndVoice(session, deltaMs);
 
@@ -599,6 +626,7 @@ export class WorldScene extends Phaser.Scene {
             moving: this.player.isWalking,
             reaction: session?.self()?.reaction ?? null,
             gender: this.services.profile.gender ?? 'male',
+            name: this.services.profile.name,
           }
         : null,
       others: session?.others() ?? [],
@@ -885,6 +913,8 @@ export class WorldScene extends Phaser.Scene {
     ];
     const onWheel = (_p: unknown, _over: unknown, _dx: number, dy: number) => {
       const now = this.time.now;
+      // With the full-screen map open, the wheel zooms the map (UIScene) instead.
+      if (this.mode === 'map') return;
       if (dy === 0 || now - this.lastWheelZoomAt < WHEEL_ZOOM_COOLDOWN_MS) return;
       this.lastWheelZoomAt = now;
       this.applyZoomStep(dy > 0 ? -1 : 1);
@@ -983,6 +1013,7 @@ export class WorldScene extends Phaser.Scene {
     this.markers?.setZoom(zoom);
     this.npcViews?.setZoom(zoom);
     this.remoteViews?.setZoom(zoom);
+    this.selfTag?.setScale(1 / zoom);
     this.bubbles?.setZoom(zoom);
     this.services.bus.emit('zoom-changed', { zoom });
   }
@@ -1179,17 +1210,66 @@ export class WorldScene extends Phaser.Scene {
     });
   }
 
+  /** Who has joined, for the HUD's player list and the maps (you first, then by name). */
+  private publishPlayers(session: WorldSession, others: Iterable<OtherPlayer>): void {
+    const { profile } = this.services;
+    const me = this.player.position;
+    const players: PlayerMarker[] = [
+      {
+        id: this.selfKey(),
+        name: profile.name,
+        gender: profile.gender ?? 'male',
+        x: me.x,
+        y: me.y,
+        self: true,
+        voice: this.voice?.state === 'on',
+      },
+    ];
+    const rest = [...others]
+      .filter((p) => p.id !== session.selfId)
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const p of rest) {
+      players.push({
+        id: p.id,
+        name: p.name,
+        gender: p.gender,
+        x: p.position.x,
+        y: p.position.y,
+        self: false,
+        voice: p.voice,
+      });
+    }
+    this.services.bus.emit('players-changed', { players });
+  }
+
+  /** Your own name over your head (2D view; the 3D view draws its own). */
+  private updateSelfTag(): void {
+    const tag = this.selfTag;
+    if (!tag) return;
+    const { x, y } = this.player.position;
+    tag
+      .setText(this.services.profile.name)
+      .setVisible(this.player.sprite.visible)
+      .setPosition(x, y - NAME_OFFSET)
+      .setDepth(entityDepth(y) + 0.6);
+  }
+
   /** Speech bubbles follow their speakers; voice connections follow who is near (4×/s). */
   private updateChatAndVoice(session: WorldSession, deltaMs: number): void {
     const others = new Map<string, OtherPlayer>();
     for (const p of session.others()) others.set(p.id, p);
     const me = this.player.position;
     this.bubbles?.update(this.time.now, (id) => {
-      if (id === SELF) return { x: me.x, y: me.y - NAME_OFFSET + 2 };
+      if (id === SELF) return { x: me.x, y: me.y - NAME_OFFSET - 18 };
       const p = others.get(id);
       return p ? { x: p.position.x, y: p.position.y - NAME_OFFSET - 18 } : undefined;
     });
     this.sinceVoiceUpdate += deltaMs;
+    this.sincePlayersUpdate += deltaMs;
+    if (this.sincePlayersUpdate >= PLAYERS_UPDATE_MS) {
+      this.sincePlayersUpdate = 0;
+      this.publishPlayers(session, others.values());
+    }
     const selfId = session.selfId;
     if (!this.voice || selfId === null || this.sinceVoiceUpdate < VOICE_UPDATE_MS) return;
     this.sinceVoiceUpdate = 0;

@@ -1,4 +1,4 @@
-export type LabelKind = 'name' | 'speech' | 'chat' | 'place' | 'target' | 'charge';
+export type LabelKind = 'name' | 'self' | 'speech' | 'chat' | 'place' | 'target' | 'charge';
 
 interface Entry {
   readonly el: HTMLDivElement;

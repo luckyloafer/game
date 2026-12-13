@@ -50,13 +50,25 @@ Controls:
 | V (or the **Voice** button)     | Voice chat on/off: talk to players near you with your microphone |
 | Mouse wheel, `+` / `−`, buttons | Zoom in / out (25 %–400 %); `0` or clicking the % resets         |
 | Click the minimap               | Teleport to that spot                                            |
-| T (or the **Map** button)       | Full-screen map — click anywhere to teleport; T/Esc close        |
+| T (or the **Map** button)       | Full-screen map (see below); T/Esc close                         |
+| P (or the **Players** button)   | Who has joined the area — click a name to find them on the map   |
 | B                               | 3D world on/off (Kenney 3D models, or the classic 2D tile view)  |
 | M                               | Back to the area picker (or the map editor / My maps)            |
 | Esc                             | Close dialogs / the map                                          |
 
 Teleports snap to the nearest tile you could walk to from the spawn (never into water, walls,
 closed doors or sealed buildings).
+
+**Players and the map.** Everyone shows their name above their head (yours in gold). The
+**Players** button (or **P**) lists who has joined the area, you first, with how far away each
+person is; the minimap shows other players as blue dots. On the full-screen map (**T**):
+
+- drag to move around; zoom with the mouse wheel, a two-finger pinch, the **+ / −** buttons or
+  the + / − keys (`0` shows the whole map again);
+- every player is a dot with their name; click one (or a name in the list beside the map, or in
+  the Players list) to **follow** them — the map keeps them centred while they move, until you
+  drag it. **Find me** follows you;
+- click anywhere else to teleport there.
 
 **Phones and tablets:** a virtual joystick (bottom-left) moves you in 8 directions, and on-screen
 **Use**, **Throw** (hold to charge), **Chat**, **3D** and **Exit** buttons (bottom-right) do what
@@ -111,7 +123,8 @@ balloons, bangles, flowers and kulfi — each with a vendor shouting their wares
 colourful **bunting** across the roads, wandering **revellers**, and **drummers**. In the
 evening the stall bulbs glow and **fireworks** go off over the crowd. Like Christmas, the
 festival is planned deterministically from the map (`packages/shared/src/festival/festival.ts`),
-so every player sees the same stalls.
+so every player sees the same stalls. To keep the crowd readable, a stall's name and what people
+say or do (speech and activity bubbles) only appear when you are within one tile of them.
 
 ## Map editor
 
@@ -344,8 +357,9 @@ restaurants, tiffin centres and shops (deterministically).
   and joggers walk the streets and parks.
 - **Daily life:** people walk (A\* pathfinding) between the furniture of their job and work there,
   showing what they are doing in a bubble (typing, cooking, serving, taking cash, reading, on the
-  phone, sweeping…). They stay inside the building they work in, wait for you to pass instead of
-  walking through you, turn to look at you, and vendors and guards call out as you walk by.
+  phone, sweeping…) when you stand next to them (within one tile). They stay inside the building
+  they work in, wait for you to pass instead of walking through you, turn to look at you, and
+  vendors and guards call out as you walk by.
 - **Conversations:** walk up to anyone and press **E**. They stop, face you and talk about their
   work and life in Hyderabad (in English with some Telugu and Hindi), mention their workplace by
   name, and every few conversations point you to a real nearby place ("Hungry? Subhodayam Tiffins

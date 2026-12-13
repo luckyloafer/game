@@ -1,20 +1,22 @@
 import Phaser from 'phaser';
 import { TILE_SIZE } from '@lifesim/shared';
-import type { GameEventMap } from '../core/services';
+import type { GameEventMap, PlayerMarker } from '../core/services';
 import { UI_DEPTH } from './theme';
 
 export type MinimapInfo = GameEventMap['minimap-ready'];
 export type ViewInfo = GameEventMap['view-changed'];
 
 const PLAYER_COLOR = 0xff4d4d;
+const OTHER_COLOR = 0x2e86de;
 const VIEW_COLOR = 0xffffff;
 
-/** Draws the camera view rectangle and player dot over a map image. */
+/** Draws the camera view rectangle, other players and your own dot over a map image. */
 export function drawViewMarkers(
   g: Phaser.GameObjects.Graphics,
   image: Phaser.GameObjects.Image,
   view: ViewInfo,
   dotRadius: number,
+  players: readonly PlayerMarker[] = [],
 ): void {
   const toScreen = (wx: number, wy: number) => ({
     x: image.x + (wx / TILE_SIZE) * image.scaleX,
@@ -34,6 +36,13 @@ export function drawViewMarkers(
   if (right > left && bottom > top) {
     g.lineStyle(2, VIEW_COLOR, 0.95).strokeRect(left, top, right - left, bottom - top);
   }
+  for (const other of players) {
+    if (other.self) continue;
+    const o = toScreen(other.x, other.y);
+    if (o.x < image.x || o.y < image.y || o.x > imgRight || o.y > imgBottom) continue;
+    g.fillStyle(0xffffff, 1).fillCircle(o.x, o.y, dotRadius);
+    g.fillStyle(OTHER_COLOR, 1).fillCircle(o.x, o.y, dotRadius - 1);
+  }
   g.fillStyle(0xffffff, 1).fillCircle(p.x, p.y, dotRadius + 1.5);
   g.fillStyle(PLAYER_COLOR, 1).fillCircle(p.x, p.y, dotRadius);
 }
@@ -44,6 +53,7 @@ export class Minimap {
   private readonly markers: Phaser.GameObjects.Graphics;
   private info: MinimapInfo | undefined;
   private view: ViewInfo | undefined;
+  private players: readonly PlayerMarker[] = [];
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -75,7 +85,13 @@ export class Minimap {
 
   updateView(view: ViewInfo): void {
     this.view = view;
-    if (this.image) drawViewMarkers(this.markers, this.image, view, 3);
+    if (this.image) drawViewMarkers(this.markers, this.image, view, 3, this.players);
+  }
+
+  /** Other players appear as blue dots. */
+  setPlayers(players: readonly PlayerMarker[]): void {
+    this.players = players;
+    if (this.view) this.updateView(this.view);
   }
 
   /** Fits the map inside the box, top-centred; returns the size actually used. */

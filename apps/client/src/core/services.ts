@@ -9,6 +9,17 @@ import { TypedEventBus } from './TypedEventBus';
 
 export type ConnectionStatus = 'online' | 'reconnecting' | 'offline';
 
+/** A player in the area, as the HUD lists them and the maps show them (world px). */
+export interface PlayerMarker {
+  readonly id: string;
+  readonly name: string;
+  readonly gender: PlayerGender;
+  readonly x: number;
+  readonly y: number;
+  readonly self: boolean;
+  readonly voice: boolean;
+}
+
 /** Events flowing between the world simulation and the UI layer. */
 export interface GameEventMap {
   'area-entered': {
@@ -42,6 +53,12 @@ export interface GameEventMap {
     readonly worldWidth: number;
     readonly worldHeight: number;
   };
+  /** World → UI: everyone who has joined the area (you first), a few times a second. */
+  'players-changed': { readonly players: readonly PlayerMarker[] };
+  /** World → UI: the P key — show or hide the list of players. */
+  'players-toggle-requested': null;
+  /** World → UI: zoom keys while the full-screen map is open zoom the map instead. */
+  'map-zoom-requested': { readonly step: -1 | 0 | 1 };
   'zoom-changed': { readonly zoom: number };
   /** Named / categorised places of the current area, for the world map (world px). */
   'places-ready': {

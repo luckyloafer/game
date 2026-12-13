@@ -22,6 +22,7 @@ import {
   type Vec2,
 } from '@lifesim/shared';
 import type { NpcLive, OtherPlayer } from '../net/WorldSession';
+import { isNearby } from '../systems/nearby';
 import { CityAssets, loadCatalog } from './assets';
 import { CharacterView, characterFor, type CharacterPose } from './characters';
 import {
@@ -49,9 +50,7 @@ const CROWD_RADIUS_PX = 900;
 const MAX_CROWD = DENSE_SCREEN ? 40 : 60;
 /** Only people this close to the focus cast shadows. */
 const CROWD_SHADOW_PX = 360;
-/** Labels show for people and places this close to you (px). */
-const SPEECH_RANGE_PX = 420;
-const BUBBLE_RANGE_PX = 320;
+/** Place names show this close to you (px); people's speech and stall names only when nearby. */
 const PLACE_RANGE_PX = 300;
 const LAMP_LIGHTS = 6;
 const ICONS_URL = 'assets/sprites/icons.png';
@@ -94,6 +93,7 @@ export interface SelfView {
   readonly moving: boolean;
   readonly reaction: Reaction | null;
   readonly gender: PlayerGender;
+  readonly name: string;
 }
 
 export interface FrameInput {
@@ -1092,7 +1092,8 @@ export class WorldRenderer {
     if (me) {
       const line = f.chat.get('@self');
       const s = screen(me.x, me.y, head);
-      if (s && line) labels.show('chat:@self', 'chat', line, s.x, s.y);
+      if (s) labels.show('name:@self', 'self', me.name, s.x, s.y);
+      if (s && line) labels.show('chat:@self', 'chat', line, s.x, s.y - 22);
       if (s && f.charge !== null) {
         const n = Math.round(f.charge * 8);
         labels.show(
@@ -1100,20 +1101,18 @@ export class WorldRenderer {
           'charge',
           `${'■'.repeat(n)}${'□'.repeat(8 - n)}`,
           s.x,
-          s.y - (line ? 26 : 0),
+          s.y - (line ? 48 : 22),
         );
       }
     }
     for (const profile of f.people) {
       const live = f.npc(profile.id);
-      if (!live?.present) continue;
-      const d = dist(live.position.x, live.position.y);
-      if (d > SPEECH_RANGE_PX) continue;
+      if (!live?.present || !me || !isNearby(live.position, me)) continue;
       const s = screen(live.position.x, live.position.y, head);
       if (!s) continue;
       if (live.speech) {
         labels.show(`speech:${String(profile.id)}`, 'speech', live.speech, s.x, s.y);
-      } else if (live.activity && d <= BUBBLE_RANGE_PX && !live.isTalking) {
+      } else if (live.activity && !live.isTalking) {
         const frame = ACTIVITY_FRAMES.get(live.activity);
         if (frame !== undefined) {
           labels.show(`act:${String(profile.id)}`, 'name', '', s.x + 10, s.y + 6, {
@@ -1131,6 +1130,8 @@ export class WorldRenderer {
     let shown = 0;
     for (const p of this.places) {
       if (shown >= 14 || dist(p.x, p.y) > PLACE_RANGE_PX) continue;
+      // Stalls crowd the festival streets: their names only show when you're right there.
+      if (p.place.category === 'stall' && (!me || !isNearby(p, me))) continue;
       const s = screen(p.x, p.y, 52);
       if (!s || !p.place.name) continue;
       labels.show(`place:${String(p.x)},${String(p.y)}`, 'place', p.place.name, s.x, s.y, {

@@ -85,6 +85,13 @@ canvas {
   background: #1b2a44cc;
 }
 
+.ls-label--self span:last-child {
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #33240a;
+  background: #ffcf40e6;
+}
+
 .ls-label--speech span:last-child,
 .ls-label--chat span:last-child {
   max-width: 220px;

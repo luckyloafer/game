@@ -11,6 +11,7 @@ import { ChatPanel } from '../ui/dom/ChatPanel';
 import { Button, KeyCap, panel, RoundButton } from '../ui/widgets';
 import { TouchControls } from '../ui/TouchControls';
 import { NO_MOVE } from '../ui/touchInput';
+import { PlayerList } from '../ui/PlayerList';
 import { WorldMapOverlay } from '../ui/WorldMapOverlay';
 
 /** Phones and tablets: a coarse primary pointer (others get the controls on first touch). */
@@ -32,6 +33,7 @@ const CONTROLS: readonly [string, string][] = [
   ['Enter', 'Chat'],
   ['V', 'Voice'],
   ['T', 'Map'],
+  ['P', 'Players'],
   ['N', 'Time'],
   ['X', 'Xmas'],
   ['B', '2D/3D'],
@@ -75,6 +77,9 @@ export class UIScene extends Phaser.Scene {
   private timeButton!: Button;
   private xmasButton!: Button;
   private voiceButton!: Button;
+  private playersButton!: Button;
+  private playerList!: PlayerList;
+  private playerCount = 0;
   private chat: ChatPanel | undefined;
   private touch: TouchControls | undefined;
 
@@ -161,6 +166,17 @@ export class UIScene extends Phaser.Scene {
         this.setWorldMapOpen(false);
       },
     );
+    this.playerList = new PlayerList(
+      this,
+      (id) => {
+        this.playerList.setVisible(false);
+        this.setWorldMapOpen(true);
+        this.worldMap.track(id);
+      },
+      () => {
+        this.playerList.setVisible(false);
+      },
+    );
 
     const unsubscribe = [
       bus.on('area-entered', ({ name, attribution, exitLabel }) => {
@@ -182,6 +198,22 @@ export class UIScene extends Phaser.Scene {
       bus.on('view-changed', (view) => {
         this.minimap.updateView(view);
         this.worldMap.updateView(view);
+      }),
+      bus.on('players-changed', ({ players }) => {
+        this.minimap.setPlayers(players);
+        this.worldMap.setPlayers(players);
+        this.playerList.setPlayers(players);
+        if (players.length !== this.playerCount) {
+          this.playerCount = players.length;
+          this.playersButton.setLabel(`Players: ${String(players.length)}`);
+          this.layout();
+        }
+      }),
+      bus.on('players-toggle-requested', () => {
+        this.playerList.setVisible(!this.playerList.isOpen);
+      }),
+      bus.on('map-zoom-requested', ({ step }) => {
+        this.worldMap.zoomStep(step);
       }),
       bus.on('zoom-changed', ({ zoom }) => {
         this.zoomLabel.setLabel(`${Math.round(zoom * 100)}%`);
@@ -336,6 +368,15 @@ export class UIScene extends Phaser.Scene {
     })
       .setDepth(d)
       .setVisible(false);
+    this.playersButton = new Button(this, {
+      label: 'Players: 1',
+      variant: 'blue',
+      fontSize: 13,
+      bodyFont: true,
+      onClick: () => {
+        this.playerList.setVisible(!this.playerList.isOpen);
+      },
+    }).setDepth(d);
   }
 
   private renderEnvironment({ env, clockMinute }: GameEventMap['world-environment']): void {
@@ -445,6 +486,15 @@ export class UIScene extends Phaser.Scene {
     ex -= 6 + this.timeButton.width;
     this.timeButton.setPosition(ex, envY);
     this.voiceButton.setPosition(width - MARGIN - this.voiceButton.width, envY + 48);
+    // Players: left of the voice button (when there is one), with the list dropping below.
+    const voiceShown = this.voiceButton.bg.visible;
+    const playersX =
+      width - MARGIN - this.playersButton.width - (voiceShown ? this.voiceButton.width + 6 : 0);
+    this.playersButton.setPosition(playersX, envY + 48);
+    const listTop = envY + 96;
+    const listBottom =
+      this.touch?.visible === true ? height - this.touch.height - 8 : height - MARGIN - 56;
+    this.playerList.layout(width - MARGIN, listTop, Math.max(120, listBottom - listTop));
 
     // Controls bar (bottom-left); hidden when it would collide with the attribution.
     let cx = MARGIN + 12;
