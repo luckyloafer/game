@@ -41,7 +41,9 @@ Controls:
 | Key / input                     | Action                                                           |
 | ------------------------------- | ---------------------------------------------------------------- |
 | WASD / arrow keys               | Move                                                             |
-| E / Space / Enter               | Interact (talk to people, read signs, open doors, pick up items) |
+| E / Space                       | Interact (talk to people, read signs, open doors, pick up items) |
+| Enter or `/`                    | Chat with players near you (Enter sends, Esc cancels)            |
+| V (or the **Voice** button)     | Voice chat on/off: talk to players near you with your microphone |
 | Mouse wheel, `+` / `−`, buttons | Zoom in / out (25 %–400 %); `0` or clicking the % resets         |
 | Click the minimap               | Teleport to that spot                                            |
 | T (or the **Map** button)       | Full-screen map — click anywhere to teleport; T/Esc close        |
@@ -50,6 +52,20 @@ Controls:
 
 Teleports snap to the nearest tile you could walk to from the spawn (never into water, walls,
 closed doors or sealed buildings).
+
+## Talking to other players
+
+- **Text chat:** press **Enter** (or `/`), type, press **Enter**. Everyone within about 12 tiles
+  sees it in the chat box (bottom-left) and in a bubble above your head; players further away
+  don't. If nobody is close enough, you're told. Click a name in the chat box to **mute** (or
+  unmute) that player's chat and voice.
+- **Voice chat:** press **V** or the **Voice** button and allow the microphone. You hear the
+  players within about 10 tiles who have voice on (their name tag turns green with a 🎙), louder
+  the closer they are; connections open and close by themselves as you walk around (up to the
+  6 nearest). The button shows how many people you're talking with.
+- Voice goes directly between browsers (WebRTC); the game server only introduces nearby players
+  to each other and never hears the audio. Most home and office networks work as is; a few
+  strict networks need a TURN relay (see _Deploy to Render_).
 
 ## Day, night and Christmas
 
@@ -195,6 +211,13 @@ service's URL (e.g. `https://lifesim.onrender.com`) and everyone there plays tog
 Settings (all in `render.yaml`): region Singapore (closest to Hyderabad); the browser origin
 allowed to connect defaults to the service's own URL (add custom domains to `ALLOWED_ORIGINS`);
 client IPs for the per-IP limits come from Cloudflare's `CF-Connecting-IP` header.
+
+**Voice chat on Render.** Out of the box, browsers find each other with a public STUN server
+(`STUN_URLS`), which works on most networks. Players on very strict networks (some offices,
+mobile carriers) need a **TURN relay** — e.g. a free tier from Metered or Cloudflare Calls, or
+your own coturn — set `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL` in the Render
+dashboard. With a relay you can also set `VOICE_RELAY_ONLY=true` so players never learn each
+other's IP addresses (without it, players who talk directly can see each other's IP).
 The **free plan** sleeps after 15 minutes without visitors (the next visit takes about a minute
 to wake it, and the world restarts); choose a paid plan for an always-on world.
 
@@ -356,9 +379,9 @@ shop windows and awnings) stays visible, and a building's roof fades away while 
 4. ✅ **Street life** — street scenery, roadside stalls, people working and walking, conversations.
 5. ✅ **Day/night & festivals** — selectable time of day with lighting; Christmas celebration.
 6. ✅ **Multiplayer** — Colyseus authoritative server, client prediction, shared world clock.
-   Next: text chat.
+   ✅ Proximity text chat and voice chat (WebRTC).
 7. **Accounts & persistence** — auth, PostgreSQL (players, inventory, shared custom maps), Redis.
 8. **Living world** — NPC daily schedules (home → work → home), more festivals (Diwali, Sankranti, Bonalu), trading with vendors.
-9. **Voice** — LiveKit proximity voice chat with server-issued tokens.
+9. **Voice at scale** — an SFU (e.g. LiveKit) for crowded places, push-to-talk, reporting.
 10. **Scale** — zones/rooms, interest management, horizontal scaling.
 11. **Polish & moderation** — economy, jobs, reporting/muting tools.

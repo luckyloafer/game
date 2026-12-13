@@ -39,7 +39,7 @@ import { Player } from '../entities/Player';
 import { InputPredictor } from '../net/InputPredictor';
 import { LocalSession } from '../net/LocalSession';
 import { OnlineSession } from '../net/OnlineSession';
-import type { NpcLive, SessionListener, WorldSession } from '../net/WorldSession';
+import type { NpcLive, OtherPlayer, SessionListener, WorldSession } from '../net/WorldSession';
 import { Atmosphere } from '../systems/Atmosphere';
 import { ChristmasDecor } from '../systems/ChristmasDecor';
 import { InputController, type ZoomStep } from '../systems/InputController';
@@ -47,7 +47,9 @@ import { InteractableViews } from '../systems/InteractableViews';
 import { ensureMinimapTexture } from '../systems/minimapTexture';
 import { NpcViews } from '../systems/NpcViews';
 import { PlaceMarkers } from '../systems/PlaceMarkers';
-import { RemotePlayerViews } from '../systems/RemotePlayerViews';
+import { NAME_OFFSET, RemotePlayerViews } from '../systems/RemotePlayerViews';
+import { ChatBubbles } from '../systems/ChatBubbles';
+import { VoiceChat } from '../net/VoiceChat';
 import { drawRoads } from '../systems/RoadRenderer';
 import { RoofFader } from '../systems/RoofFader';
 import { uiTextStyle } from '../ui/theme';
@@ -58,6 +60,9 @@ type Mode = 'explore' | 'dialog' | 'map';
 const WHEEL_ZOOM_COOLDOWN_MS = 150;
 
 const NO_KEYS: MoveInput = { up: false, down: false, left: false, right: false };
+/** Bubble key for the local player's own chat lines. */
+const SELF = '@self'; // '@' never appears in session ids
+const VOICE_UPDATE_MS = 250;
 
 /** A map made in the editor: played from the library, or play-tested straight from the editor. */
 export interface CustomWorldData {
@@ -163,6 +168,12 @@ export class WorldScene extends Phaser.Scene {
   private clockMinute: number | null = null;
   private items: Partial<Record<ItemId, number>> = {};
   private connection: 'online' | 'reconnecting' = 'online';
+  private bubbles: ChatBubbles | undefined;
+  private voice: VoiceChat | undefined;
+  /** Players whose chat and voice this player has muted (session ids). */
+  private muted = new Set<string>();
+  private sinceVoiceUpdate = 0;
+  private publishedPeers = 0;
   /** Bumped on every (re)start, so a connection finishing late can't attach to a newer visit. */
   private generation = 0;
 
@@ -210,6 +221,9 @@ export class WorldScene extends Phaser.Scene {
     this.clockMinute = null;
     this.items = {};
     this.connection = 'online';
+    this.bubbles = undefined;
+    this.voice = undefined;
+    this.muted = new Set();
   }
 
   preload(): void {
@@ -248,6 +262,8 @@ export class WorldScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       controls.destroy();
       this.controls = undefined;
+      this.voice?.dispose();
+      this.voice = undefined;
       this.session?.dispose();
       this.session = undefined;
     });
@@ -353,6 +369,9 @@ export class WorldScene extends Phaser.Scene {
     const cancelPressed = controls.consumeCancel();
     if (controls.consumeTimeOfDay() && this.mode !== 'dialog') this.requestEnvironment('time');
     if (controls.consumeChristmas() && this.mode !== 'dialog') this.requestEnvironment('christmas');
+    const chatPressed = controls.consumeChat();
+    if (chatPressed && this.mode === 'explore') this.openChat();
+    if (controls.consumeVoice()) this.toggleVoice();
 
     // Predict the local player, then let the authority have the final word.
     const input = this.mode === 'explore' ? controls.readMove() : NO_KEYS;
@@ -371,6 +390,7 @@ export class WorldScene extends Phaser.Scene {
     this.npcViews?.update(this.player.position);
     this.remoteViews?.update(session.others());
     this.atmosphere?.update(this.player.position);
+    this.updateChatAndVoice(session, deltaMs);
 
     if (this.mode === 'map') {
       if (cancelPressed) bus.emit('map-toggle-requested', null);
@@ -378,7 +398,7 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
     if (this.mode === 'dialog') {
-      if (interactPressed || cancelPressed) bus.emit('dialog-closed', null);
+      if (interactPressed || cancelPressed || chatPressed) bus.emit('dialog-closed', null);
       return;
     }
 
@@ -442,9 +462,23 @@ export class WorldScene extends Phaser.Scene {
         ? new NpcViews(this, session.people, (id) => session.npc(id))
         : undefined;
     this.remoteViews = new RemotePlayerViews(this);
+    this.bubbles = new ChatBubbles(this);
+    if (session.voice) {
+      this.voice = new VoiceChat(
+        session.voice,
+        (to, kind, sdp) => {
+          session.signal(to, kind, sdp);
+        },
+        (state) => {
+          session.setVoice(state === 'on');
+          this.publishVoice();
+        },
+      );
+    }
     const zoom = ZOOM_LEVELS[this.zoomIndex] ?? 1;
     this.npcViews?.setZoom(zoom);
     this.remoteViews.setZoom(zoom);
+    this.bubbles.setZoom(zoom);
     const self = session.self();
     if (self) this.player.correct({ x: self.x, y: self.y });
     this.ready = true;
@@ -483,8 +517,20 @@ export class WorldScene extends Phaser.Scene {
       environment: (env, clockMinute) => {
         this.applyEnvironment(env, clockMinute);
       },
+      chat: (message) => {
+        const self = message.from === this.session?.selfId;
+        if (!self && this.muted.has(message.from)) return;
+        this.bubbles?.say(self ? SELF : message.from, message.text, this.time.now);
+        bus.emit('chat-line', { id: message.from, name: message.name, text: message.text, self });
+      },
+      signal: (message) => {
+        if (this.muted.has(message.from) && message.kind !== 'bye') return;
+        void this.voice?.handleSignal(message.from, message.kind, message.sdp);
+      },
       connection: (state) => {
         this.connection = state;
+        // The server forgets voice on a drop; say it's on again once back.
+        if (state === 'online' && this.voice?.enabled) this.session?.setVoice(true);
         bus.emit('toast', {
           text: state === 'online' ? 'Reconnected' : 'Connection lost. Reconnecting…',
         });
@@ -517,6 +563,15 @@ export class WorldScene extends Phaser.Scene {
       }),
       bus.on('environment-change-requested', ({ kind }) => {
         this.requestEnvironment(kind);
+      }),
+      bus.on('chat-send-requested', ({ text }) => {
+        if (this.ready) this.session?.chat(text);
+      }),
+      bus.on('mute-toggle-requested', ({ id, name }) => {
+        this.toggleMute(id, name);
+      }),
+      bus.on('voice-toggle-requested', () => {
+        this.toggleVoice();
       }),
       bus.on('environment-changed', (env) => {
         // The player's own choice only rules offline; online the world clock does.
@@ -560,6 +615,8 @@ export class WorldScene extends Phaser.Scene {
   private onDisconnected(): void {
     this.ready = false;
     this.lost = true;
+    this.voice?.dispose();
+    this.voice = undefined;
     this.session?.dispose();
     this.session = undefined;
     this.player.idle();
@@ -624,6 +681,7 @@ export class WorldScene extends Phaser.Scene {
     this.markers?.setZoom(zoom);
     this.npcViews?.setZoom(zoom);
     this.remoteViews?.setZoom(zoom);
+    this.bubbles?.setZoom(zoom);
     this.services.bus.emit('zoom-changed', { zoom });
   }
 
@@ -653,6 +711,8 @@ export class WorldScene extends Phaser.Scene {
     const returnTo = this.source?.custom?.returnTo;
     if (returnTo === 'editor') {
       // The editor slept during the play-test; wake it with its undo history intact.
+      this.voice?.dispose();
+      this.voice = undefined;
       this.session?.dispose();
       this.session = undefined;
       this.scene.wake(SceneKeys.EDITOR);
@@ -761,6 +821,74 @@ export class WorldScene extends Phaser.Scene {
   private publishStatus(): void {
     const connection: ConnectionStatus = this.session?.online ? this.connection : 'offline';
     this.services.bus.emit('player-status', { name: this.services.profile.name, connection });
+    this.services.bus.emit('chat-available', { available: connection !== 'offline' });
+    this.publishVoice();
+  }
+
+  private publishVoice(): void {
+    this.publishedPeers = this.voice?.connectedCount ?? 0;
+    this.services.bus.emit('voice-state', {
+      state: this.voice?.state ?? 'unavailable',
+      peers: this.publishedPeers,
+    });
+  }
+
+  private openChat(): void {
+    if (this.session?.online) this.services.bus.emit('chat-open-requested', null);
+    else
+      this.services.bus.emit('toast', {
+        text: 'Chat works when you are connected to the game server.',
+      });
+  }
+
+  private toggleVoice(): void {
+    const voice = this.voice;
+    const { bus } = this.services;
+    if (!voice) {
+      bus.emit('toast', { text: 'Voice chat works when you are connected to the game server.' });
+      return;
+    }
+    if (voice.enabled || voice.state === 'starting') {
+      voice.disable();
+      bus.emit('toast', { text: 'Voice chat off' });
+      return;
+    }
+    void voice.enable().then((on) => {
+      if (on) bus.emit('toast', { text: 'Voice on: people near you can hear you' });
+      else if (voice.state === 'denied') {
+        bus.emit('toast', { text: 'Microphone blocked: allow it in your browser to use voice' });
+      } else if (voice.state === 'unsupported') {
+        bus.emit('toast', { text: "This browser doesn't support voice chat" });
+      }
+    });
+  }
+
+  private toggleMute(id: string, name: string): void {
+    if (this.muted.has(id)) this.muted.delete(id);
+    else this.muted.add(id);
+    this.voice?.setMuted(this.muted);
+    this.services.bus.emit('toast', {
+      text: this.muted.has(id) ? `Muted ${name}` : `Unmuted ${name}`,
+    });
+  }
+
+  /** Speech bubbles follow their speakers; voice connections follow who is near (4×/s). */
+  private updateChatAndVoice(session: WorldSession, deltaMs: number): void {
+    const others = new Map<string, OtherPlayer>();
+    for (const p of session.others()) others.set(p.id, p);
+    const me = this.player.position;
+    this.bubbles?.update(this.time.now, (id) => {
+      if (id === SELF) return { x: me.x, y: me.y - NAME_OFFSET + 2 };
+      const p = others.get(id);
+      return p ? { x: p.position.x, y: p.position.y - NAME_OFFSET - 18 } : undefined;
+    });
+    this.sinceVoiceUpdate += deltaMs;
+    const selfId = session.selfId;
+    if (!this.voice || selfId === null || this.sinceVoiceUpdate < VOICE_UPDATE_MS) return;
+    this.sinceVoiceUpdate = 0;
+    this.voice.update(selfId, me, others.values());
+    // Connections complete between ticks; publish whenever the count differs from the HUD's.
+    if (this.voice.connectedCount !== this.publishedPeers) this.publishVoice();
   }
 
   private updateTarget(force = false): void {

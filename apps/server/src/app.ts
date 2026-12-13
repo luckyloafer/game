@@ -33,6 +33,8 @@ export interface GameServerOptions {
   /** Install SIGINT/SIGTERM handlers (off in tests). */
   readonly handleSignals?: boolean;
   readonly now?: () => Date;
+  /** Join attempts per IP (defaults: a burst of 12, then 20 a minute). */
+  readonly joinLimit?: { readonly burst: number; readonly perMinute: number };
 }
 
 /**
@@ -69,7 +71,10 @@ export function createGameServer(options: GameServerOptions): Server {
   const { config, content, logger } = options;
   configureMatchmaking(config);
   const limiter = new ConnectionLimiter(NET.MAX_CONNECTIONS_PER_IP);
-  const joinLimiter = new RateLimiter(JOIN_BURST, JOINS_PER_MINUTE);
+  const joinLimiter = new RateLimiter(
+    options.joinLimit?.burst ?? JOIN_BURST,
+    options.joinLimit?.perMinute ?? JOINS_PER_MINUTE,
+  );
   const AreaRoom = areaRoomWith({
     config,
     content,

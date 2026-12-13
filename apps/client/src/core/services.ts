@@ -1,4 +1,5 @@
 import type { Environment, ItemId, PlaceCategory } from '@lifesim/shared';
+import type { VoiceState } from '../net/VoiceChat';
 import { MapLibrary } from '../storage/MapLibrary';
 import { AreaRegistry } from './AreaRegistry';
 import { EnvironmentStore } from './EnvironmentStore';
@@ -68,6 +69,25 @@ export interface GameEventMap {
   'environment-change-requested': { readonly kind: 'time' | 'christmas' };
   /** World → UI: who you are and whether you are connected. */
   'player-status': { readonly name: string; readonly connection: ConnectionStatus };
+  /** World → UI: chat can be used (online) or not. */
+  'chat-available': { readonly available: boolean };
+  /** World → UI: open the chat box (Enter or /). */
+  'chat-open-requested': null;
+  /** UI → world: send a chat line. */
+  'chat-send-requested': { readonly text: string };
+  /** World → UI: a chat line to show (already cleaned up by the server). */
+  'chat-line': {
+    readonly id: string;
+    readonly name: string;
+    readonly text: string;
+    readonly self: boolean;
+  };
+  /** UI → world: mute or unmute a player (their chat and voice). */
+  'mute-toggle-requested': { readonly id: string; readonly name: string };
+  /** UI → world: switch voice chat on or off. */
+  'voice-toggle-requested': null;
+  /** World → UI: voice chat state; 'unavailable' offline. */
+  'voice-state': { readonly state: VoiceState | 'unavailable'; readonly peers: number };
   /** The player's own choice of time of day / festival changed (used offline). */
   'environment-changed': Environment;
 }

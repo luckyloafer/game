@@ -228,5 +228,17 @@ Browser (apps/client)                                Game server (apps/server, C
 - **Reconnection.** An unexpected drop keeps the player's place for 20 s (`onDrop` →
   `allowReconnection`); the SDK retries for about as long and the HUD shows
   _Reconnecting…_. After that, a _Disconnected_ dialog takes the player back to the area list.
+- **Proximity chat.** `chat` → the room normalises the line (`normalizeChatText`, shared),
+  rate-limits it and sends `{from, name, text}` to every client whose player is within
+  `CHAT.RANGE_PX`. The client shows it in the DOM chat box (`ui/dom/ChatPanel`) and as a
+  speech bubble (`systems/ChatBubbles`); mutes are client-side.
+- **Proximity voice.** `net/VoiceChat` runs a small WebRTC mesh: every 250 ms
+  `planVoicePeers` picks the nearest players with voice on (≤ 6, within `VOICE.RANGE_PX`,
+  kept until `DROP_PX`); the lower session id places each call so two players never call each
+  other at once. Offers and answers carry all ICE candidates (gathered before sending, so one
+  message each way) and travel through the room's `signal` message, which only connects
+  nearby players who both have voice on. Remote audio plays from hidden `<audio>` elements
+  whose volume follows distance (`voiceVolume`). ICE servers (STUN, optional TURN) come from
+  the server's configuration in the welcome message.
 - **Offline fallback.** If the server can't be reached, built-in areas open in a
   `LocalSession` (the same simulation in the browser); editor maps always do.

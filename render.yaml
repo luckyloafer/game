@@ -37,5 +37,8 @@ services:
       # Add custom domains here, comma-separated, if you use any:
       # - key: ALLOWED_ORIGINS
       #   value: https://play.example.com
+      # Voice chat works with the default public STUN server. For players on strict networks,
+      # add TURN_URLS, TURN_USERNAME and TURN_CREDENTIAL in the dashboard (Environment) —
+      # never in this file, since the credential is a secret.
       - key: LOG_LEVEL
         value: info

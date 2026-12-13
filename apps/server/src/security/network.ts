@@ -81,7 +81,7 @@ export function clientPageHeaders(
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Resource-Policy': 'same-origin',
-    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+    'Permissions-Policy': 'camera=(), microphone=(self), geolocation=(), payment=(), usb=()',
     ...(config.env === 'production'
       ? { 'Strict-Transport-Security': 'max-age=63072000; includeSubDomains' }
       : {}),

@@ -13,6 +13,7 @@ export const PlayerState = schema(
     facing: t.string().default('down'),
     moving: t.boolean().default(false),
     seq: t.uint32().default(0),
+    voice: t.boolean().default(false),
   },
   'PlayerState',
 );

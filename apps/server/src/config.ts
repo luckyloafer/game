@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { IceServerConfig, VoiceConfig } from '@lifesim/shared';
 import { z } from 'zod';
 
 const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
@@ -51,6 +52,16 @@ const envSchema = z
     /** Set by Render: the service's public https URL, used as the default allowed origin. */
     RENDER_EXTERNAL_URL: z.string().trim().optional(),
     LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),
+    /** Extra words masked in chat (comma-separated), on top of the built-in list. */
+    CHAT_BLOCKLIST: z.string().max(10_000).optional(),
+    /** STUN servers for voice chat (comma-separated stun: URLs; empty for none). */
+    STUN_URLS: z.string().default('stun:stun.l.google.com:19302'),
+    /** Optional TURN relay for voice (comma-separated turn:/turns: URLs) and its login. */
+    TURN_URLS: z.string().optional(),
+    TURN_USERNAME: z.string().max(128).optional(),
+    TURN_CREDENTIAL: z.string().max(256).optional(),
+    /** Route all voice through TURN, so players never learn each other's IP addresses. */
+    VOICE_RELAY_ONLY: z.enum(['true', 'false']).default('false'),
   })
   .transform((env, ctx) => {
     // On Render the game is served from the service's own URL, so that is the default origin.
@@ -81,8 +92,42 @@ const envSchema = z
       ctx.addIssue({ code: 'custom', path: ['ALLOWED_ORIGINS'], message: 'must use https' });
       return z.NEVER;
     }
+    const urls = (list: string | undefined, scheme: RegExp, name: string) => {
+      const items = (list ?? '')
+        .split(',')
+        .map((u) => u.trim())
+        .filter((u) => u !== '');
+      const bad = items.find((u) => !scheme.test(u) || u.length > 200 || /\s/.test(u));
+      if (bad !== undefined)
+        ctx.addIssue({ code: 'custom', path: [name], message: `invalid URL ${bad}` });
+      return items.slice(0, 4);
+    };
+    const stun = urls(env.STUN_URLS, /^stuns?:/, 'STUN_URLS');
+    const turn = urls(env.TURN_URLS, /^turns?:/, 'TURN_URLS');
+    const relayOnly = env.VOICE_RELAY_ONLY === 'true';
+    if (relayOnly && turn.length === 0) {
+      ctx.addIssue({ code: 'custom', path: ['VOICE_RELAY_ONLY'], message: 'needs TURN_URLS' });
+    }
+    if (turn.length > 0 && (!env.TURN_USERNAME || !env.TURN_CREDENTIAL)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['TURN_URLS'],
+        message: 'needs TURN_USERNAME and TURN_CREDENTIAL',
+      });
+    }
+    const iceServers: IceServerConfig[] = [
+      ...(stun.length > 0 ? [{ urls: stun }] : []),
+      ...(turn.length > 0 && env.TURN_USERNAME && env.TURN_CREDENTIAL
+        ? [{ urls: turn, username: env.TURN_USERNAME, credential: env.TURN_CREDENTIAL }]
+        : []),
+    ];
     return {
       env: env.NODE_ENV,
+      chatBlocklist: (env.CHAT_BLOCKLIST ?? '')
+        .split(',')
+        .map((w) => w.trim())
+        .filter((w) => w !== ''),
+      voice: { iceServers, relayOnly } satisfies VoiceConfig,
       host: env.HOST,
       port: env.PORT,
       allowedOrigins: new Set(origins.data),

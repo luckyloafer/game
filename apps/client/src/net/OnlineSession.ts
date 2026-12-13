@@ -1,12 +1,14 @@
 import { Client, type Room } from '@colyseus/sdk';
 import {
   AREA_ROOM,
+  chatMessageSchema,
   CLIENT_MESSAGES,
   dialogMessageSchema,
   inventoryMessageSchema,
   NET,
   NPC_ACTIVITIES,
   SERVER_MESSAGES,
+  signalMessageSchema,
   TIMES_OF_DAY,
   toastMessageSchema,
   welcomeMessageSchema,
@@ -17,8 +19,10 @@ import {
   type JoinOptions,
   type NpcActivity,
   type NpcProfile,
+  type SignalKind,
   type TimeOfDay,
   type Vec2,
+  type VoiceConfig,
   type WelcomeMessage,
 } from '@lifesim/shared';
 import type { z } from 'zod';
@@ -70,6 +74,7 @@ interface MutablePlayer extends Smoothed {
   readonly name: string;
   facing: Direction;
   moving: boolean;
+  voice: boolean;
 }
 
 function glide(s: Smoothed, x: number, y: number, k: number): void {
@@ -101,6 +106,7 @@ export class OnlineSession implements WorldSession {
   readonly online = true;
   readonly people: readonly NpcProfile[];
   readonly christmas: ChristmasDecorPlan;
+  readonly voice: VoiceConfig;
   private listener: SessionListener | undefined;
   private readonly npcs = new Map<number, MutableNpc>();
   private readonly players = new Map<string, MutablePlayer>();
@@ -118,6 +124,7 @@ export class OnlineSession implements WorldSession {
   ) {
     this.people = welcome.npcs;
     this.christmas = welcome.christmas;
+    this.voice = welcome.voice;
     for (const p of welcome.npcs) {
       this.npcs.set(p.id, {
         position: { x: 0, y: 0 },
@@ -177,6 +184,14 @@ export class OnlineSession implements WorldSession {
         const message = parse(inventoryMessageSchema, payload, SERVER_MESSAGES.INVENTORY);
         if (message) this.listener?.inventory(message.items);
       }),
+      room.onMessage(SERVER_MESSAGES.CHAT, (payload: unknown) => {
+        const message = parse(chatMessageSchema, payload, SERVER_MESSAGES.CHAT);
+        if (message) this.listener?.chat(message);
+      }),
+      room.onMessage(SERVER_MESSAGES.SIGNAL, (payload: unknown) => {
+        const message = parse(signalMessageSchema, payload, SERVER_MESSAGES.SIGNAL);
+        if (message) this.listener?.signal(message);
+      }),
     );
     const onLeave = () => {
       if (!this.disposed) this.listener?.disconnected();
@@ -204,6 +219,22 @@ export class OnlineSession implements WorldSession {
     });
     this.syncShared(true);
     this.syncMoving(1);
+  }
+
+  get selfId(): string {
+    return this.room.sessionId;
+  }
+
+  chat(text: string): void {
+    this.send(CLIENT_MESSAGES.CHAT, { text });
+  }
+
+  setVoice(enabled: boolean): void {
+    this.send(CLIENT_MESSAGES.VOICE, { enabled });
+  }
+
+  signal(to: string, kind: SignalKind, sdp?: string): void {
+    this.send(CLIENT_MESSAGES.SIGNAL, { to, kind, ...(sdp === undefined ? {} : { sdp }) });
   }
 
   npc(id: number): NpcLive | undefined {
@@ -307,12 +338,14 @@ export class OnlineSession implements WorldSession {
           target: { x: s.x, y: s.y },
           facing: 'down',
           moving: false,
+          voice: false,
         };
         this.players.set(id, p);
       }
       glide(p, s.x, s.y, k);
       p.facing = toDirection(s.facing);
       p.moving = s.moving;
+      p.voice = s.voice;
     });
     for (const id of this.players.keys()) if (!seen.has(id)) this.players.delete(id);
   }

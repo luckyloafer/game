@@ -17,6 +17,7 @@ export * from './npc/pathfinding';
 export * from './npc/roles';
 export * from './interaction/interactables';
 export * from './interaction/WorldInteractions';
+export * from './net/chat';
 export * from './net/protocol';
 export * from './sim/WorldSimulation';
 export * from './world/CollisionGrid';

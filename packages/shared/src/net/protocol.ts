@@ -7,6 +7,7 @@ import { NPC_LOOK_COUNT } from '../npc/looks';
 import { NPC_LIMITS } from '../npc/npcSpawn';
 import { isNpcRole, type NpcRole } from '../npc/roles';
 import { AREA_ID_PATTERN } from '../world/areas';
+import { CHAT, isAudioOnlySdp, VOICE } from './chat';
 import { isPlaceCategory, type PlaceCategory, type PlaceInfo } from '../world/places';
 import type { TilePoint } from '../world/reachability';
 
@@ -35,8 +36,8 @@ export const NET = {
   INITIAL_MOVE_BUDGET_MS: 250,
   /** Messages per second before a client is disconnected (inputs arrive at ~20/s). */
   MAX_MESSAGES_PER_SECOND: 40,
-  /** Largest WebSocket frame the server accepts (bytes). */
-  MAX_PAYLOAD_BYTES: 4096,
+  /** Largest WebSocket frame the server accepts (bytes; voice set-up messages are ~3 KB). */
+  MAX_PAYLOAD_BYTES: 16_384,
   MAX_PLAYERS_PER_ROOM: 64,
   MAX_CONNECTIONS_PER_IP: 8,
   TELEPORT_COOLDOWN_MS: 1000,
@@ -83,6 +84,9 @@ export const CLIENT_MESSAGES = {
   TALK: 'talk',
   END_TALK: 'end-talk',
   TELEPORT: 'teleport',
+  CHAT: 'chat',
+  VOICE: 'voice',
+  SIGNAL: 'signal',
 } as const;
 
 const KEY_BITS = { up: 1, down: 2, left: 4, right: 8 } as const;
@@ -124,6 +128,33 @@ export const inputBatchSchema = z.strictObject({
 export const interactSchema = z.strictObject({ id: objectIdSchema });
 export const talkSchema = z.strictObject({ id: objectIdSchema });
 export const endTalkSchema = z.strictObject({});
+/** Raw text; the server normalises it (normalizeChatText) before anyone sees it. */
+export const chatSchema = z.strictObject({
+  text: z
+    .string()
+    .min(1)
+    .max(CHAT.MAX_LENGTH * 2),
+});
+/** Voice chat on or off (the microphone is only ever opened by the player). */
+export const voiceSchema = z.strictObject({ enabled: z.boolean() });
+
+const sessionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,32}$/);
+const SIGNAL_KINDS = ['offer', 'answer', 'bye'] as const;
+export type SignalKind = (typeof SIGNAL_KINDS)[number];
+
+/** Offers and answers carry an audio-only session description; bye ends a connection. */
+const withSdp = (s: { readonly kind: SignalKind; readonly sdp?: string | undefined }) =>
+  s.kind === 'bye' ? s.sdp === undefined : s.sdp !== undefined && isAudioOnlySdp(s.sdp);
+
+/** Voice connection set-up, relayed by the server between two nearby players. */
+export const signalSchema = z
+  .strictObject({
+    to: sessionIdSchema,
+    kind: z.enum(SIGNAL_KINDS),
+    sdp: z.string().max(VOICE.SDP_MAX).optional(),
+  })
+  .refine(withSdp, 'offers and answers need an audio-only description');
+
 export const teleportSchema = z.strictObject({
   x: z.number().min(0).max(1e6),
   y: z.number().min(0).max(1e6),
@@ -135,7 +166,35 @@ export const SERVER_MESSAGES = {
   DIALOG: 'dialog',
   TOAST: 'toast',
   INVENTORY: 'inventory',
+  CHAT: 'chat',
+  SIGNAL: 'signal',
 } as const;
+
+/** How browsers reach each other for voice (STUN finds addresses; TURN relays audio). */
+export interface IceServerConfig {
+  readonly urls: readonly string[];
+  readonly username?: string;
+  readonly credential?: string;
+}
+
+export interface VoiceConfig {
+  readonly iceServers: readonly IceServerConfig[];
+  /** Audio only through the TURN relay, so players never see each other's IP address. */
+  readonly relayOnly: boolean;
+}
+
+export interface ChatMessage {
+  /** Session id of the speaker. */
+  readonly from: string;
+  readonly name: string;
+  readonly text: string;
+}
+
+export interface SignalMessage {
+  readonly from: string;
+  readonly kind: SignalKind;
+  readonly sdp?: string;
+}
 
 /** A person's fixed details (their live state is in the room state). */
 export interface NpcProfile {
@@ -161,6 +220,7 @@ export interface WelcomeMessage {
   readonly areaId: string;
   readonly npcs: readonly NpcProfile[];
   readonly christmas: ChristmasDecorPlan;
+  readonly voice: VoiceConfig;
 }
 
 export interface DialogMessage {
@@ -222,7 +282,44 @@ export const welcomeMessageSchema = z.strictObject({
       .max(20_000),
     smallTrees: z.array(tileSchema).max(20_000),
   }),
+  voice: z.strictObject({
+    iceServers: z
+      .array(
+        z.strictObject({
+          urls: z
+            .array(
+              z
+                .string()
+                .max(200)
+                .regex(/^(?:stuns?|turns?):[^\s]+$/),
+            )
+            .min(1)
+            .max(4),
+          username: z.string().max(128).optional(),
+          credential: z.string().max(256).optional(),
+        }),
+      )
+      .max(4),
+    relayOnly: z.boolean(),
+  }),
 }) satisfies z.ZodType<WelcomeMessage>;
+
+export const chatMessageSchema = z.strictObject({
+  from: sessionIdSchema,
+  name: z.string().max(PLAYER_NAME.MAX * 4),
+  text: z
+    .string()
+    .min(1)
+    .max(CHAT.MAX_LENGTH * 2),
+}) satisfies z.ZodType<ChatMessage>;
+
+export const signalMessageSchema = z
+  .strictObject({
+    from: sessionIdSchema,
+    kind: z.enum(SIGNAL_KINDS),
+    sdp: z.string().max(VOICE.SDP_MAX).optional(),
+  })
+  .refine(withSdp, 'offers and answers need an audio-only description');
 
 export const dialogMessageSchema = z.strictObject({
   title: z.string().max(200).nullable(),
@@ -256,6 +353,8 @@ export interface PlayerStateView {
   readonly moving: boolean;
   /** Last input frame the server applied for this player. */
   readonly seq: number;
+  /** Voice chat switched on. */
+  readonly voice: boolean;
 }
 
 export interface NpcStateView {

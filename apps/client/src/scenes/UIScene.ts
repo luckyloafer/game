@@ -6,6 +6,8 @@ import type { ConnectionStatus, GameEventMap, GameServices } from '../core/servi
 import { DialogBox } from '../ui/DialogBox';
 import { Minimap } from '../ui/Minimap';
 import { COLORS, headingStyle, labelStyle, UI_DEPTH, UiKeys, uiTextStyle } from '../ui/theme';
+import type { VoiceState } from '../net/VoiceChat';
+import { ChatPanel } from '../ui/dom/ChatPanel';
 import { Button, KeyCap, panel, RoundButton } from '../ui/widgets';
 import { WorldMapOverlay } from '../ui/WorldMapOverlay';
 
@@ -19,13 +21,25 @@ const MARGIN = 14;
 const HEADER = 36;
 const CONTROLS: readonly [string, string][] = [
   ['WASD', 'Move'],
-  ['E', 'Interact'],
+  ['E', 'Use'],
+  ['Enter', 'Chat'],
+  ['V', 'Voice'],
   ['T', 'Map'],
   ['+/−', 'Zoom'],
-  ['N', 'Day/Night'],
+  ['N', 'Time'],
   ['X', 'Xmas'],
   ['M', 'Areas'],
 ];
+const VOICE_LABELS: Readonly<
+  Record<VoiceState | 'unavailable', { label: string; variant: 'green' | 'grey' | 'yellow' }>
+> = {
+  off: { label: 'Voice: off', variant: 'grey' },
+  starting: { label: 'Voice…', variant: 'yellow' },
+  on: { label: 'Voice: on', variant: 'green' },
+  denied: { label: 'Mic blocked', variant: 'yellow' },
+  unsupported: { label: 'No voice', variant: 'grey' },
+  unavailable: { label: 'Voice', variant: 'grey' },
+};
 
 /** Screen-space HUD. Presentational: renders state pushed by the world and sends player intents. */
 export class UIScene extends Phaser.Scene {
@@ -53,6 +67,8 @@ export class UIScene extends Phaser.Scene {
   private mapButton!: Button;
   private timeButton!: Button;
   private xmasButton!: Button;
+  private voiceButton!: Button;
+  private chat: ChatPanel | undefined;
 
   // Bottom: prompt, controls, attribution, toast
   private promptBg!: Phaser.GameObjects.NineSlice;
@@ -75,6 +91,14 @@ export class UIScene extends Phaser.Scene {
     this.createPlayerCard();
     this.createMapCard();
     this.createBottomBar();
+    this.chat = new ChatPanel(this.game, {
+      send: (text) => {
+        bus.emit('chat-send-requested', { text });
+      },
+      mute: (id, name) => {
+        bus.emit('mute-toggle-requested', { id, name });
+      },
+    });
 
     this.dialog = new DialogBox(this);
     const teleport = (x: number, y: number) => {
@@ -141,6 +165,23 @@ export class UIScene extends Phaser.Scene {
       bus.on('world-environment', (payload) => {
         this.renderEnvironment(payload);
       }),
+      bus.on('chat-available', ({ available }) => {
+        this.chat?.setAvailable(available);
+      }),
+      bus.on('chat-open-requested', () => {
+        this.chat?.open();
+      }),
+      bus.on('chat-line', (line) => {
+        this.chat?.add(line);
+      }),
+      bus.on('voice-state', ({ state, peers }) => {
+        const { label, variant } = VOICE_LABELS[state];
+        this.voiceButton
+          .setLabel(state === 'on' && peers > 0 ? `Voice: ${String(peers)} near` : label)
+          .setVariant(variant)
+          .setVisible(state !== 'unavailable');
+        this.layout();
+      }),
       bus.on('player-status', ({ name, connection }) => {
         const { text, color } = CONNECTION_LABELS[connection];
         this.playerName.setText(name);
@@ -154,6 +195,8 @@ export class UIScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.scale.off(Phaser.Scale.Events.RESIZE, this.layout);
       for (const off of unsubscribe) off();
+      this.chat?.destroy();
+      this.chat = undefined;
     });
     bus.emit('ui-ready', null);
   }
@@ -227,6 +270,17 @@ export class UIScene extends Phaser.Scene {
         this.services.bus.emit('environment-change-requested', { kind: 'christmas' });
       },
     }).setDepth(d);
+    this.voiceButton = new Button(this, {
+      label: 'Voice',
+      variant: 'grey',
+      fontSize: 13,
+      bodyFont: true,
+      onClick: () => {
+        this.services.bus.emit('voice-toggle-requested', null);
+      },
+    })
+      .setDepth(d)
+      .setVisible(false);
   }
 
   private renderEnvironment({ env, clockMinute }: GameEventMap['world-environment']): void {
@@ -334,6 +388,7 @@ export class UIScene extends Phaser.Scene {
     this.xmasButton.setPosition(ex, envY);
     ex -= 6 + this.timeButton.width;
     this.timeButton.setPosition(ex, envY);
+    this.voiceButton.setPosition(width - MARGIN - this.voiceButton.width, envY + 48);
 
     // Controls bar (bottom-left); hidden when it would collide with the attribution.
     let cx = MARGIN + 12;

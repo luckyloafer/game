@@ -10,12 +10,16 @@ import type { OtherPlayer } from '../net/WorldSession';
 import { COLORS, labelStyle } from '../ui/theme';
 
 /** Name tags float this far above the feet (px). */
-const NAME_OFFSET = 36;
+export const NAME_OFFSET = 36;
+/** Name tag colours: plain, and with voice chat on. */
+const TAG_BG = '#1b2a44cc';
+const TAG_BG_VOICE = '#1f7a45e6';
 
 interface View {
   readonly sprite: Phaser.GameObjects.Sprite;
   readonly label: Phaser.GameObjects.Text;
   anim: string | null;
+  voice: boolean;
 }
 
 /**
@@ -54,6 +58,12 @@ export class RemotePlayerViews {
         else view.sprite.anims.stop();
       }
       if (!anim) view.sprite.setFrame(idleFrame(p.facing));
+      if (p.voice !== view.voice) {
+        view.voice = p.voice;
+        view.label
+          .setText(p.voice ? `🎙 ${p.name}` : p.name)
+          .setBackgroundColor(p.voice ? TAG_BG_VOICE : TAG_BG);
+      }
     }
     for (const [id, view] of this.views) {
       if (seen.has(id)) continue;
@@ -77,12 +87,12 @@ export class RemotePlayerViews {
         labelStyle({
           fontSize: '12px',
           color: COLORS.white,
-          backgroundColor: '#1b2a44cc',
+          backgroundColor: TAG_BG,
           padding: { x: 5, y: 2 },
         }),
       )
       .setOrigin(0.5, 1);
-    const view: View = { sprite, label, anim: null };
+    const view: View = { sprite, label, anim: null, voice: false };
     this.views.set(p.id, view);
     return view;
   }

@@ -4,6 +4,7 @@ import type { Server } from '@colyseus/core';
 import { ColyseusTestServer } from '@colyseus/testing';
 import {
   AREA_ROOM,
+  CHAT,
   CLIENT_MESSAGES,
   encodeKeys,
   NET,
@@ -38,6 +39,8 @@ beforeAll(async () => {
     content,
     logger: createLogger('error'),
     handleSignals: false,
+    // Every test joins from 127.0.0.1; the spoofing test below still exhausts this.
+    joinLimit: { burst: 30, perMinute: 20 },
     // Christmas Eve, noon in Hyderabad.
     now: () => new Date('2026-12-24T06:30:00Z'),
   });
@@ -146,6 +149,89 @@ describe('area room', () => {
     expect(b.room.state.doors.get(key)).toBe(!before);
     await a.room.leave();
     await b.room.leave();
+  });
+});
+
+const AUDIO_SDP = 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
+
+/** Collects messages of one type a client receives. */
+const inbox = (
+  room: { onMessage: (type: string, cb: (m: unknown) => void) => unknown },
+  type: string,
+) => {
+  const got: unknown[] = [];
+  room.onMessage(type, (m) => got.push(m));
+  return got;
+};
+
+const settle = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('proximity chat and voice', () => {
+  it('delivers chat to nearby players only, cleaned up', async () => {
+    const a = await join('Asha');
+    const b = await join('Ben');
+    const c = await join('Cara');
+    c.room.send(CLIENT_MESSAGES.TELEPORT, { x: 40, y: 40 });
+    await c.room.waitForMessage(SERVER_MESSAGES.TOAST);
+    await a.room.waitForNextPatch();
+    const pa = a.room.state.players.get(a.room.sessionId);
+    const pc = a.room.state.players.get(c.room.sessionId);
+    expect(Math.hypot((pa?.x ?? 0) - (pc?.x ?? 0), (pa?.y ?? 0) - (pc?.y ?? 0))).toBeGreaterThan(
+      CHAT.RANGE_PX,
+    );
+    const forA = inbox(a.room, SERVER_MESSAGES.CHAT);
+    const forB = inbox(b.room, SERVER_MESSAGES.CHAT);
+    const forC = inbox(c.room, SERVER_MESSAGES.CHAT);
+    a.room.send(CLIENT_MESSAGES.CHAT, { text: '  hello\nthis is shit  ' });
+    await settle();
+    const expected = { from: a.room.sessionId, name: 'Asha', text: 'hello this is ****' };
+    expect(forA).toEqual([expected]);
+    expect(forB).toEqual([expected]);
+    expect(forC).toEqual([]);
+    // The same line again right away is dropped as spam.
+    a.room.send(CLIENT_MESSAGES.CHAT, { text: 'hello this is shit' });
+    await settle();
+    expect(forB).toHaveLength(1);
+    // Far away, nobody hears it: the speaker is told.
+    const toast = c.room.waitForMessage(SERVER_MESSAGES.TOAST) as Promise<{ text: string }>;
+    c.room.send(CLIENT_MESSAGES.CHAT, { text: 'anyone?' });
+    expect((await toast).text).toBe('Nobody is close enough to hear you.');
+    await Promise.all([a.room.leave(), b.room.leave(), c.room.leave()]);
+  });
+
+  it('relays voice set-up only between nearby players with voice on', async () => {
+    const a = await join('Asha');
+    const b = await join('Ben');
+    const c = await join('Cara');
+    a.room.send(CLIENT_MESSAGES.VOICE, { enabled: true });
+    b.room.send(CLIENT_MESSAGES.VOICE, { enabled: true });
+    for (let i = 0; i < 10 && b.room.state.players.get(a.room.sessionId)?.voice !== true; i++) {
+      await b.room.waitForNextPatch();
+    }
+    await b.room.waitForNextPatch();
+    expect(b.room.state.players.get(a.room.sessionId)?.voice).toBe(true);
+    const forB = inbox(b.room, SERVER_MESSAGES.SIGNAL);
+    const forC = inbox(c.room, SERVER_MESSAGES.SIGNAL);
+    a.room.send(CLIENT_MESSAGES.SIGNAL, { to: b.room.sessionId, kind: 'offer', sdp: AUDIO_SDP });
+    // Cara has voice off: no connection with her.
+    a.room.send(CLIENT_MESSAGES.SIGNAL, { to: c.room.sessionId, kind: 'offer', sdp: AUDIO_SDP });
+    await settle();
+    expect(forB).toEqual([{ from: a.room.sessionId, kind: 'offer', sdp: AUDIO_SDP }]);
+    expect(forC).toEqual([]);
+
+    // Trying to open a camera through voice chat is a protocol violation.
+    const left = new Promise<number>((resolve) => {
+      b.room.onLeave((code) => {
+        resolve(code);
+      });
+    });
+    b.room.send(CLIENT_MESSAGES.SIGNAL, {
+      to: a.room.sessionId,
+      kind: 'answer',
+      sdp: `${AUDIO_SDP}m=video 9 UDP/TLS/RTP/SAVPF 96\r\n`,
+    });
+    expect(await left).toBe(4002);
+    await Promise.all([a.room.leave(), c.room.leave()]);
   });
 });
 

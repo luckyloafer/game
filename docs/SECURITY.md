@@ -80,6 +80,29 @@ steps to reproduce; we aim to acknowledge reports within 72 hours.
   push out-of-range data into the renderer. The client's CSP `connect-src` lists only its own
   origin and the configured game server.
 
+### Chat and voice
+
+- **Text chat** is normalised on the server (one line, control and bidi characters stripped,
+  ≤ 200 characters, whole-word blocklist masking extendable with `CHAT_BLOCKLIST`),
+  rate-limited per player (5 at once, then 30 a minute), de-duplicated (the same line within
+  15 s is dropped) and delivered **only to players within 12 tiles** of the speaker. Lines are
+  rendered as canvas text and DOM `textContent` — never HTML — and the client validates every
+  chat message again. Players can mute anyone (chat and voice) by clicking their name. Message
+  contents are never logged.
+- **Voice chat** is opt-in: the microphone is opened only after the player presses V / the
+  Voice button and the browser's permission prompt (`Permissions-Policy: microphone=(self)`;
+  camera stays disabled). Audio flows peer-to-peer (WebRTC, encrypted with DTLS-SRTP); the
+  server only relays connection set-up between two players who **both** have voice on and are
+  within range, rate-limited per player. Session descriptions must be **audio-only** — any
+  attempt to negotiate video or a data channel disconnects the sender — and are size-capped
+  (10 KB). Each client also checks distance itself: it only accepts calls from nearby
+  players, fades voices with distance and hangs up when either side walks away, at most six
+  connections at a time.
+- **IP addresses:** a direct connection lets two talking players see each other's IP address.
+  Operators can configure a TURN relay and `VOICE_RELAY_ONLY=true` to prevent this (all audio
+  through the relay). TURN credentials belong in the host's environment, never in the
+  repository.
+
 ### Map editor
 
 - **Imported files are untrusted:** size-capped (16 MB) before reading, parsed as JSON only,
@@ -151,10 +174,10 @@ Hashed files under `/assets/*.js|css` can be cached immutably; `index.html` must
 
 ## Planned controls by phase
 
-| Phase            | Control                                                                                                                                                                                                                                                                    |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2 – Multiplayer  | ✅ in place (see _Game server_ above). Still to come with chat: message length limits, sanitisation, per-player chat rate limits, mute/report; custom maps uploaded to a server re-validated there with the same shared `MapDocument`/`parseWorldMap` code and size limits |
-| 3 – Accounts     | Argon2id password hashing or OAuth/OIDC; HttpOnly + Secure + SameSite cookies or short-lived JWTs with rotation; parameterised SQL only; secrets via environment/secret manager (`.env` never committed); login rate limiting                                              |
-| 4 – NPCs         | CPU budgets per tick; LLM dialogue (if used) behind server-side proxy with prompt-injection filtering, rate limits and cost caps                                                                                                                                           |
-| 5 – Voice        | LiveKit tokens minted server-side, short TTL, room-scoped grants; `microphone=(self)` permission only then; mute/block/report                                                                                                                                              |
-| 6+ – Scale & ops | TLS everywhere, DDoS protection at the edge, structured audit logs, moderation tooling, regular dependency and container scanning                                                                                                                                          |
+| Phase            | Control                                                                                                                                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2 – Multiplayer  | ✅ in place (see _Game server_ above). Chat and voice ✅ (above). Still to come: reporting tools; custom maps uploaded to a server re-validated there with the same shared `MapDocument`/`parseWorldMap` code and size limits |
+| 3 – Accounts     | Argon2id password hashing or OAuth/OIDC; HttpOnly + Secure + SameSite cookies or short-lived JWTs with rotation; parameterised SQL only; secrets via environment/secret manager (`.env` never committed); login rate limiting |
+| 4 – NPCs         | CPU budgets per tick; LLM dialogue (if used) behind server-side proxy with prompt-injection filtering, rate limits and cost caps                                                                                              |
+| 5 – Voice        | LiveKit tokens minted server-side, short TTL, room-scoped grants; `microphone=(self)` permission only then; mute/block/report                                                                                                 |
+| 6+ – Scale & ops | TLS everywhere, DDoS protection at the edge, structured audit logs, moderation tooling, regular dependency and container scanning                                                                                             |

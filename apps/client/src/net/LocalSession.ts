@@ -22,6 +22,8 @@ const LOCAL_ID = 'local';
  */
 export class LocalSession implements WorldSession {
   readonly online = false;
+  readonly selfId = null;
+  readonly voice = null;
   readonly people: readonly NpcProfile[];
   private readonly sim: WorldSimulation;
   private listener: SessionListener | undefined;
@@ -86,6 +88,18 @@ export class LocalSession implements WorldSession {
 
   teleport(x: number, y: number): void {
     this.deliver(this.sim.teleport(LOCAL_ID, { x, y }, performance.now()));
+  }
+
+  chat(): void {
+    this.listener?.toast('Chat works when you are connected to the game server.');
+  }
+
+  setVoice(): void {
+    // Nobody else is here offline.
+  }
+
+  signal(): void {
+    // Nobody else is here offline.
   }
 
   update(deltaMs: number): void {

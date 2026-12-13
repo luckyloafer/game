@@ -1,7 +1,18 @@
 import { performance } from 'node:perf_hooks';
 import { Room, ServerError, validate, type AuthContext, type Client } from '@colyseus/core';
 import {
+  CHAT,
+  chatFilter,
+  chatSchema,
   CLIENT_MESSAGES,
+  DEFAULT_CHAT_BLOCKLIST,
+  distance,
+  normalizeChatText,
+  signalSchema,
+  VOICE,
+  voiceSchema,
+  type ChatMessage,
+  type SignalMessage,
   endTalkSchema,
   environmentAt,
   inputBatchSchema,
@@ -24,7 +35,7 @@ import { z } from 'zod';
 import type { ServerConfig } from '../config';
 import type { ContentStore } from '../content/ContentStore';
 import { errorFields, type Logger } from '../logger';
-import { isOriginAllowed, type ConnectionLimiter, type RateLimiter } from '../security/network';
+import { isOriginAllowed, RateLimiter, type ConnectionLimiter } from '../security/network';
 import { AreaState, NpcState, PlayerState } from './AreaState';
 
 export interface AreaRoomDeps {
@@ -96,7 +107,22 @@ export class AreaRoom extends Room<{ state: AreaState }> {
     [CLIENT_MESSAGES.TELEPORT]: validate(teleportSchema, (client, target) => {
       this.deliver(client, this.sim.teleport(client.sessionId, target, performance.now()));
     }),
+    [CLIENT_MESSAGES.CHAT]: validate(chatSchema, (client, { text }) => {
+      this.chat(client, text);
+    }),
+    [CLIENT_MESSAGES.VOICE]: validate(voiceSchema, (client, { enabled }) => {
+      const view = this.state.players.get(client.sessionId);
+      if (view) view.voice = enabled;
+    }),
+    [CLIENT_MESSAGES.SIGNAL]: validate(signalSchema, (client, signal) => {
+      this.relaySignal(client, signal);
+    }),
   };
+
+  private readonly chatLimiter = new RateLimiter(CHAT.BURST, CHAT.PER_MINUTE);
+  private readonly signalLimiter = new RateLimiter(VOICE.SIGNAL_BURST, VOICE.SIGNALS_PER_MINUTE);
+  private readonly lastChat = new Map<string, { text: string; at: number }>();
+  private maskChat: (text: string) => string = (text) => text;
 
   override onCreate(options: unknown): void {
     const parsed = createOptionsSchema.safeParse(options);
@@ -109,6 +135,7 @@ export class AreaRoom extends Room<{ state: AreaState }> {
 
     const now = this.deps.now?.() ?? new Date();
     this.sim = new WorldSimulation(bundle.content, environmentAt(now));
+    this.maskChat = chatFilter([...DEFAULT_CHAT_BLOCKLIST, ...this.deps.config.chatBlocklist]);
     const state = new AreaState();
     for (const it of bundle.content.map.interactables) {
       if (it.kind === 'door')
@@ -124,6 +151,7 @@ export class AreaRoom extends Room<{ state: AreaState }> {
       areaId: this.areaId,
       npcs: this.sim.npcProfiles(),
       christmas: { tree, blocked, gifts, cakeStall, lanterns, lights, smallTrees },
+      voice: this.deps.config.voice,
     };
 
     this.setTimestep((deltaMs) => {
@@ -164,6 +192,7 @@ export class AreaRoom extends Room<{ state: AreaState }> {
     this.deps.limiter.release(authOf(client).ip);
     this.sim.removePlayer(client.sessionId);
     this.state.players.delete(client.sessionId);
+    this.lastChat.delete(client.sessionId);
     this.deps.logger.info('player left', { roomId: this.roomId, players: this.state.players.size });
   }
 
@@ -175,6 +204,9 @@ export class AreaRoom extends Room<{ state: AreaState }> {
     this.sim.endTalk(client.sessionId);
     const player = this.sim.player(client.sessionId);
     if (player) player.moving = false;
+    // Their voice connections broke with the socket; they turn voice on again when back.
+    const view = this.state.players.get(client.sessionId);
+    if (view) view.voice = false;
     void this.allowReconnection(client, RECONNECT_WINDOW_S);
   }
 
@@ -184,6 +216,64 @@ export class AreaRoom extends Room<{ state: AreaState }> {
 
   override onDispose(): void {
     this.deps.logger.info('room disposed', { roomId: this.roomId, areaId: this.areaId });
+  }
+
+  /**
+   * Proximity chat: only players near the speaker hear it (the speaker sees it too). Messages
+   * are normalised and masked here, rate-limited and de-duplicated per player.
+   */
+  private chat(client: Client, raw: string): void {
+    const speaker = this.sim.player(client.sessionId);
+    if (!speaker) return;
+    const now = Date.now();
+    const text = normalizeChatText(raw, this.maskChat);
+    if (text === null) return;
+    const last = this.lastChat.get(client.sessionId);
+    if (last && last.text === text && now - last.at < CHAT.REPEAT_WINDOW_MS) return;
+    if (!this.chatLimiter.take(client.sessionId, now)) {
+      client.send(SERVER_MESSAGES.TOAST, {
+        text: 'You are sending messages too quickly.',
+      } satisfies ToastMessage);
+      return;
+    }
+    this.lastChat.set(client.sessionId, { text, at: now });
+    const message: ChatMessage = { from: client.sessionId, name: speaker.name, text };
+    let heard = 0;
+    for (const listener of this.clients) {
+      const p = this.sim.player(listener.sessionId);
+      if (!p || distance(p.position, speaker.position) > CHAT.RANGE_PX) continue;
+      listener.send(SERVER_MESSAGES.CHAT, message);
+      if (listener !== client) heard++;
+    }
+    if (heard === 0) {
+      client.send(SERVER_MESSAGES.TOAST, {
+        text: 'Nobody is close enough to hear you.',
+      } satisfies ToastMessage);
+    }
+  }
+
+  /**
+   * Passes voice connection set-up between two nearby players who both have voice on. The
+   * audio itself flows directly between their browsers; the server never hears it.
+   */
+  private relaySignal(client: Client, signal: z.output<typeof signalSchema>): void {
+    if (signal.to === client.sessionId) return;
+    const target = this.clients.get(signal.to);
+    const from = this.sim.player(client.sessionId);
+    const to = this.sim.player(signal.to);
+    if (!target || !from || !to) return;
+    if (!this.signalLimiter.take(client.sessionId, Date.now())) return;
+    if (signal.kind !== 'bye') {
+      const voiceOn = (id: string) => this.state.players.get(id)?.voice === true;
+      if (!voiceOn(client.sessionId) || !voiceOn(signal.to)) return;
+      if (distance(from.position, to.position) > VOICE.DROP_PX + NET.RANGE_SLACK_PX) return;
+    }
+    const message: SignalMessage = {
+      from: client.sessionId,
+      kind: signal.kind,
+      ...(signal.sdp === undefined ? {} : { sdp: signal.sdp }),
+    };
+    target.send(SERVER_MESSAGES.SIGNAL, message);
   }
 
   /** Sends the acting player their events and applies world changes to the shared state. */

@@ -6,7 +6,8 @@ type Key = Phaser.Input.Keyboard.Key;
 export type ZoomStep = -1 | 0 | 1;
 
 /**
- * Keyboard bindings: WASD / arrows move, E / Space / Enter interact, Esc cancels,
+ * Keyboard bindings: WASD / arrows move, E / Space interact, Enter or / opens chat, V toggles
+ * voice chat, Esc cancels,
  * T toggles the world map, M changes area, + / - / 0 zoom, N cycles day/evening/night,
  * X toggles Christmas.
  *
@@ -27,6 +28,8 @@ export class InputController {
   private toggleMapQueued = false;
   private timeOfDayQueued = false;
   private christmasQueued = false;
+  private chatQueued = false;
+  private voiceQueued = false;
   private zoomQueued: ZoomStep | null = null;
 
   constructor(keyboard: Phaser.Input.Keyboard.KeyboardPlugin | null) {
@@ -48,8 +51,14 @@ export class InputController {
         this.actionKeys.push(key);
       }
     };
-    onPress([K.E, K.SPACE, K.ENTER], () => {
+    onPress([K.E, K.SPACE], () => {
       this.interactQueued = true;
+    });
+    onPress([K.ENTER, K.FORWARD_SLASH], () => {
+      this.chatQueued = true;
+    });
+    onPress([K.V], () => {
+      this.voiceQueued = true;
     });
     onPress([K.ESC], () => {
       this.cancelQueued = true;
@@ -122,6 +131,18 @@ export class InputController {
   consumeChristmas(): boolean {
     const queued = this.christmasQueued;
     this.christmasQueued = false;
+    return queued;
+  }
+
+  consumeChat(): boolean {
+    const queued = this.chatQueued;
+    this.chatQueued = false;
+    return queued;
+  }
+
+  consumeVoice(): boolean {
+    const queued = this.voiceQueued;
+    this.voiceQueued = false;
     return queued;
   }
 

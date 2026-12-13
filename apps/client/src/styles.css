@@ -169,3 +169,110 @@ textarea.ls-input {
   outline: 2px solid #1c9fd7;
   outline-offset: 2px;
 }
+
+/* ---- Nearby chat (bottom-left, above the controls bar) ---- */
+
+.ls-chat {
+  position: fixed;
+  left: 14px;
+  bottom: 70px;
+  width: min(380px, calc(100vw - 28px));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+  font:
+    14px 'Segoe UI',
+    system-ui,
+    -apple-system,
+    Roboto,
+    'Helvetica Neue',
+    Arial,
+    sans-serif;
+}
+
+.ls-chat[hidden],
+.ls-chat__form[hidden] {
+  display: none;
+}
+
+.ls-chat__log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 190px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ls-chat--open .ls-chat__log {
+  max-height: 260px;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+
+.ls-chat__line {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgb(27 29 38 / 72%);
+  color: #fff;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  transition: opacity 0.6s;
+}
+
+.ls-chat__line--old {
+  opacity: 0;
+}
+
+.ls-chat--open .ls-chat__line--old {
+  opacity: 1;
+}
+
+.ls-chat__name {
+  margin: 0 6px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #8fd3ff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.ls-chat__name:disabled {
+  color: #ffe08a;
+  cursor: default;
+}
+
+.ls-chat__name:not(:disabled):hover {
+  text-decoration: underline;
+}
+
+.ls-chat__form {
+  pointer-events: auto;
+}
+
+.ls-chat__input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 2px solid #1c9fd7;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 96%);
+  color: #33364a;
+  font: inherit;
+}
+
+.ls-chat__input:focus {
+  outline: none;
+}
+
+.ls-voice-audio {
+  display: none;
+}
