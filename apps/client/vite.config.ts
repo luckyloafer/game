@@ -66,12 +66,16 @@ export default defineConfig(({ mode }) => {
       target: 'es2022',
       sourcemap: false,
       assetsInlineLimit: 0,
-      // Phaser alone is ~1.6 MB minified; it lives in its own long-cached chunk.
+      // Phaser alone is ~1.6 MB minified; it lives in its own long-cached chunk. three.js (3D
+      // buildings) is loaded lazily when a map with buildings opens.
       chunkSizeWarningLimit: 1800,
       rolldownOptions: {
         output: {
           codeSplitting: {
-            groups: [{ name: 'phaser', test: /node_modules[\\/]phaser[\\/]/, priority: 10 }],
+            groups: [
+              { name: 'phaser', test: /node_modules[\\/]phaser[\\/]/, priority: 10 },
+              { name: 'three', test: /node_modules[\\/]three[\\/]/, priority: 10 },
+            ],
           },
         },
       },

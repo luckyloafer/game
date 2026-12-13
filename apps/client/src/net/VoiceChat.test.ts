@@ -6,10 +6,12 @@ import type { OtherPlayer } from './WorldSession';
 const player = (id: string, x: number, voice = true): OtherPlayer => ({
   id,
   name: id,
+  gender: 'female',
   position: { x, y: 0 },
   facing: 'down',
   moving: false,
   voice,
+  reaction: null,
 });
 
 describe('planVoicePeers', () => {

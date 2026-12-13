@@ -5,7 +5,7 @@
  *   npm run map:import -- --list
  */
 import { join } from 'node:path';
-import { parseWorldMap } from '@lifesim/shared';
+import { parseBuildings, parseWorldMap, TILE_SIZE } from '@lifesim/shared';
 import { MAPS_DIR } from '../paths';
 import { upsertArea } from '../tiled/areaManifest';
 import { buildTiledMap, writeJsonFile } from '../tiled/tiledMap';
@@ -32,8 +32,9 @@ async function main(argv: readonly string[]): Promise<void> {
   const world = buildWorld(config, data);
   const tiled = buildTiledMap(world);
 
-  // Validate with the exact parser the game uses, so a broken map can never ship.
+  // Validate with the exact parsers the game uses, so a broken map can never ship.
   const parsed = parseWorldMap(tiled);
+  const footprints = parseBuildings(tiled, TILE_SIZE) ?? [];
 
   writeJsonFile(join(MAPS_DIR, `${config.id}.json`), tiled);
   console.info(`wrote maps/${config.id}.json`);
@@ -44,7 +45,11 @@ async function main(argv: readonly string[]): Promise<void> {
     source: 'openstreetmap',
     attribution: OSM_ATTRIBUTION,
   });
-  const stats = { ...world.stats, interactables: parsed.interactables.length };
+  const stats = {
+    ...world.stats,
+    interactables: parsed.interactables.length,
+    footprintRects: footprints.reduce((n, b) => n + b.rects.length, 0),
+  };
   for (const [key, value] of Object.entries(stats)) console.info(`  ${key.padEnd(22)} ${value}`);
 }
 

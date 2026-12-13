@@ -1,4 +1,6 @@
 import {
+  buildingObjects,
+  decomposeRects,
   LIMITS,
   PLACE_CATEGORIES,
   PLACE_LABELS,
@@ -12,8 +14,11 @@ import { CAR_COLORS, carTile, gid, SCENERY, TILE } from '../tileset';
 import { OSM_ATTRIBUTION, type OsmAreaConfig } from './areas';
 import {
   addFrontage,
+  addStreetFrontage,
   buildFootprints,
+  buildingKind,
   categorizeBuildings,
+  estimateLevels,
   furnish,
   paintBuilding,
   paintRoof,
@@ -125,6 +130,8 @@ export interface BuiltWorld {
   readonly objects: TiledObjectSpec[];
   /** Smooth road centre-lines (Tiled polylines, world px). */
   readonly roads: TiledObjectSpec[];
+  /** Building footprints for the 3D city (tile-aligned rectangles). */
+  readonly buildings: TiledObjectSpec[];
   readonly properties: TiledProperty[];
   readonly stats: Readonly<Record<string, number>>;
 }
@@ -338,8 +345,9 @@ export function buildWorld(config: OsmAreaConfig, data: OsmData): BuiltWorld {
     if (id !== 0) poisInside.set(id, [...(poisInside.get(id) ?? []), p]);
   }
   const absorbed = categorizeBuildings(buildings, poisInside, placeAreas);
-  for (const b of buildings) paintBuilding(g, b);
   const roadDistance = g.distanceFromRoads();
+  const frontage = addStreetFrontage(g, buildings, roadDistance);
+  for (const b of buildings) paintBuilding(g, b);
   const doorsByBuilding = new Map<number, Door[]>();
   let walkways = 0;
   for (const b of buildings) {
@@ -587,11 +595,19 @@ export function buildWorld(config: OsmAreaConfig, data: OsmData): BuiltWorld {
   let roofCells = 0;
   let facadeCells = 0;
   let roofProps = 0;
+  const footprintObjects: TiledObjectSpec[] = [];
   for (const b of buildings) {
     const r = paintRoof(g, b, config.metersPerTile);
     roofCells += r.roofCells;
     facadeCells += r.facadeCells;
     roofProps += r.roofProps;
+    const footprint = {
+      id: b.id,
+      kind: buildingKind(b),
+      levels: estimateLevels(b, config.metersPerTile),
+      rects: decomposeRects(b.cells, width),
+    };
+    footprintObjects.push(...buildingObjects(footprint, T));
   }
 
   // 8b. People: occupants by building use, guards, vendors with customers, pedestrians.
@@ -704,6 +720,7 @@ export function buildWorld(config: OsmAreaConfig, data: OsmData): BuiltWorld {
     roofs: toGids(g.roof),
     objects,
     roads: roadObjects,
+    buildings: footprintObjects,
     properties: [
       prop('source', 'string', 'OpenStreetMap'),
       prop('attribution', 'string', OSM_ATTRIBUTION),
@@ -716,6 +733,7 @@ export function buildWorld(config: OsmAreaConfig, data: OsmData): BuiltWorld {
       widthTiles: width,
       heightTiles: height,
       buildings: buildings.length,
+      streetFrontage: frontage,
       buildingsWithoutDoor: buildings.filter((b) => (doorsByBuilding.get(b.id)?.length ?? 0) === 0)
         .length,
       doors: doorCount,

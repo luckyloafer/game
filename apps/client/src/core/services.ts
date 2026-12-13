@@ -1,5 +1,6 @@
-import type { Environment, ItemId, PlaceCategory } from '@lifesim/shared';
+import type { Environment, ItemId, MoveInput, PlaceCategory, PlayerGender } from '@lifesim/shared';
 import type { VoiceState } from '../net/VoiceChat';
+import type { TouchAction } from '../ui/touchInput';
 import { MapLibrary } from '../storage/MapLibrary';
 import { AreaRegistry } from './AreaRegistry';
 import { EnvironmentStore } from './EnvironmentStore';
@@ -53,6 +54,12 @@ export interface GameEventMap {
   };
   /** UI → world: zoom one step in (+1) or out (-1), or reset to the default (0). */
   'zoom-requested': { readonly step: -1 | 0 | 1 };
+  /** UI → world: the on-screen joystick (touch devices). */
+  'touch-move': MoveInput;
+  /** UI → world: the world was dragged (CSS px): turn / tilt the camera. */
+  'camera-drag': { readonly dx: number; readonly dy: number };
+  /** UI → world: an on-screen button, acting like its keyboard key. */
+  'touch-action': { readonly action: TouchAction };
   /** UI → world: teleport the player as close as possible to this point (world px). */
   'teleport-requested': { readonly x: number; readonly y: number };
   /** World → UI: toggle the full-screen map. */
@@ -68,7 +75,11 @@ export interface GameEventMap {
   /** UI → world: the player asked to change the time of day or switch Christmas. */
   'environment-change-requested': { readonly kind: 'time' | 'christmas' };
   /** World → UI: who you are and whether you are connected. */
-  'player-status': { readonly name: string; readonly connection: ConnectionStatus };
+  'player-status': {
+    readonly name: string;
+    readonly gender: PlayerGender;
+    readonly connection: ConnectionStatus;
+  };
   /** World → UI: chat can be used (online) or not. */
   'chat-available': { readonly available: boolean };
   /** World → UI: open the chat box (Enter or /). */

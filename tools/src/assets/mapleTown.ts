@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { TILE_SIZE } from '@lifesim/shared';
+import { buildingObjects, TILE_SIZE } from '@lifesim/shared';
 import { MAPS_DIR } from '../paths';
 import { upsertArea } from '../tiled/areaManifest';
 import { buildTiledMap, prop, writeJsonFile, type TiledObjectSpec } from '../tiled/tiledMap';
@@ -8,6 +8,52 @@ import { mulberry32 } from './canvas';
 
 const T = TILE_SIZE;
 export const MAPLE_TOWN_ID = 'maple-town';
+
+/**
+ * The houses (walls `#` and doors `D` around their rooms) as 3D building footprints: each
+ * house's bounding rectangle, a two-storey home.
+ */
+function houseFootprints(): TiledObjectSpec[] {
+  const H = MAP_ROWS.length;
+  const W = MAP_ROWS[0]?.length ?? 0;
+  const wall = (x: number, y: number) => '#D'.includes(MAP_ROWS[y]?.[x] ?? '.');
+  const seen = new Set<number>();
+  const out: TiledObjectSpec[] = [];
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (!wall(x, y) || seen.has(y * W + x)) continue;
+      let x0 = x;
+      let x1 = x;
+      let y0 = y;
+      let y1 = y;
+      const stack = [[x, y] as const];
+      seen.add(y * W + x);
+      while (stack.length > 0) {
+        const [cx, cy] = stack.pop() ?? [0, 0];
+        x0 = Math.min(x0, cx);
+        x1 = Math.max(x1, cx);
+        y0 = Math.min(y0, cy);
+        y1 = Math.max(y1, cy);
+        for (const [nx, ny] of [
+          [cx + 1, cy],
+          [cx - 1, cy],
+          [cx, cy + 1],
+          [cx, cy - 1],
+        ] as const) {
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H || seen.has(ny * W + nx) || !wall(nx, ny))
+            continue;
+          seen.add(ny * W + nx);
+          stack.push([nx, ny]);
+        }
+      }
+      const rect = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+      out.push(
+        ...buildingObjects({ id: out.length + 1, kind: 'house', levels: 2, rects: [rect] }, T),
+      );
+    }
+  }
+  return out;
+}
 
 /** One char per tile; every row must be exactly 40 chars. */
 const MAP_ROWS = [
@@ -204,7 +250,7 @@ export function generateMapleTown(): void {
 
   writeJsonFile(
     join(MAPS_DIR, `${MAPLE_TOWN_ID}.json`),
-    buildTiledMap({ width, height, ground, decor, above, objects }),
+    buildTiledMap({ width, height, ground, decor, above, objects, buildings: houseFootprints() }),
   );
   console.info(`wrote maps/${MAPLE_TOWN_ID}.json`);
   upsertArea({

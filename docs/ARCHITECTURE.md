@@ -129,6 +129,35 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
 - **Rendering order:** ground → vector roads → decor (walls, furniture, props) → y-sorted
   entities → roofs (faded per building while the player is inside, `RoofFader`) → doors and
   highlight → `above` layer (tree canopies, cart umbrellas) → place labels.
+- **3D world (`city3d/`, toggled with B):** a three.js scene (lazy-loaded chunk) renders into
+  its own canvas behind Phaser's transparent canvas; in 3D the WorldScene main camera is hidden
+  and only the UIScene HUD draws on top (2D mode is the classic tile view). `World3D` is the
+  Phaser glue: it derives the scene input from the tilemap (ground/decor tile ids, roads, props
+  read from decor tiles, stall positions), mounts the canvases and owns the orbit camera
+  (yaw/pitch/zoom; screen input is rotated by the yaw so WASD and the joystick move relative to
+  the camera, snapped to 8 directions). `WorldRenderer` builds the scene: `ground.ts` (one
+  plane whose shader looks tiles up in an RGBA tile-id texture, plus road strips), `layout.ts`
+  (footprints → Kenney city-kit lots, instanced per model and 512 px chunk so off-screen chunks
+  are culled), `decor.ts` (chunked merged geometry and instanced props: trees, lamps, benches,
+  cars, stalls, bunting, Christmas), `characters.ts` (skinned Kenney Mini Characters with
+  animation clips per pose/reaction; only the nearest crowd members are drawn, and only those
+  near the focus cast shadows), `labels.ts` (DOM name labels) and `assets.ts` (catalog, shared
+  materials, night window glow injected into the kit material). Lighting presets per time of
+  day drive sun, hemisphere and lamp point lights; the player's building and buildings
+  between the camera and the player fade (instanced copies re-drawn transparent). Apples,
+  splats and evening fireworks are animated from server `apple` events.
+- **Throwing (`sim/throwing.ts`, shared):** `WorldSimulation.throwApple` (cooldown, power
+  clamped) spawns a projectile that `stepProjectiles` moves each tick along a ballistic arc;
+  it hits the first player/NPC whose hitbox it crosses (not the thrower) or lands on a wall /
+  the ground. The impact (speed × power) picks a reaction — flinch, stumble (knock-back) or
+  fall (stun) — applied by `NpcSimulation.hit` or to the player (`stunnedUntil`; inputs are
+  ignored meanwhile). Events (`thrown`, `hit`, `landed`) are drained each tick and broadcast as
+  `APPLE` messages (offline, LocalSession forwards them directly); reactions are synced in the
+  state so late joiners see people lying on the ground.
+- **Festival (`festival/festival.ts`, shared):** `planFestival` places stalls on street-side
+  tiles near the spawn (after Christmas, avoiding its reserved tiles), each with a vendor and
+  revellers, plus drummers and bunting lines across roads. Stalls are dynamic blockers; the
+  plan is sent in the welcome message like Christmas.
 - **UI:** all HUD widgets are Kenney UI Pack images drawn as Phaser NineSlices
   (`ui/widgets.ts`: panels, depth buttons, round buttons, key caps). Headings use the Kenney
   Future font (preloaded via `document.fonts` before the game boots, so canvas text never
@@ -178,7 +207,13 @@ classification (tags → terrain) → rasterisation → doors/trees/signs/spawn 
     south ground-floor wall (always leaving ≥ 2 rows of terrace), a centred signboard on
     commercial frontages, the autotiled terrace, and terrace props per use (`decorateRoof`, with
     one-tile gaps). Doors get paved walkways down the road-distance field (`paveWalkway`).
+    Footprints are also written to a `buildings` object layer for the 3D city (`decomposeRects`
+    → tile-aligned rectangles, plus `buildingKind` from category/tags and the storey count).
     The spawn is the road cell nearest the configured point within the largest walkable region.
+  - `assets/cityModels.ts` prepares the Kenney 3D city kits: bakes node transforms, drops the
+    per-file texture (one colour map per kit), quantizes positions/normals
+    (`KHR_mesh_quantization`, no decoder needed) and writes `models/catalog.json` with each
+    model's bounds, storeys and the building kinds it suits.
   - Output is checked with the game's own `parseWorldMap` before it is written.
 - `packages/shared/src/world/tileset.ts` is the single source of truth for tile ids (re-exported
   by `tools/src/tileset.ts`); tiles may only be appended.

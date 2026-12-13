@@ -1,6 +1,9 @@
 import { encodeKeys, NET, type InputFrame, type MoveInput, type Vec2 } from '@lifesim/shared';
 import type { AuthoritativeSelf } from './WorldSession';
 
+/** What reconciliation needs from the authority: where it put us after which frame. */
+type Ack = Pick<AuthoritativeSelf, 'x' | 'y' | 'seq'>;
+
 /** Unacknowledged frames kept for replay (~10 s at 60 fps); older ones are dropped. */
 const MAX_PENDING = 600;
 
@@ -16,7 +19,7 @@ export class InputPredictor {
   private pending: InputFrame[] = [];
   private carryMs = 0;
   private lastKeys = 0;
-  private lastAck: AuthoritativeSelf | undefined;
+  private lastAck: Ack | undefined;
 
   /** Frames for this rendered frame (empty while idle; one stop frame when movement ends). */
   frames(input: MoveInput, deltaMs: number): InputFrame[] {
@@ -44,10 +47,7 @@ export class InputPredictor {
    * New authoritative state → the corrected position (server position + replayed frames), or
    * undefined when nothing changed since the last call.
    */
-  reconcile(
-    server: AuthoritativeSelf,
-    replay: (from: Vec2, frame: InputFrame) => Vec2,
-  ): Vec2 | undefined {
+  reconcile(server: Ack, replay: (from: Vec2, frame: InputFrame) => Vec2): Vec2 | undefined {
     const last = this.lastAck;
     if (last && last.seq === server.seq && last.x === server.x && last.y === server.y) {
       return undefined;

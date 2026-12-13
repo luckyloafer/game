@@ -38,6 +38,8 @@ export interface TiledMapInput {
   readonly objects: readonly TiledObjectSpec[];
   /** Smooth vector roads, written to a `roads` object layer drawn between ground and decor. */
   readonly roads?: readonly TiledObjectSpec[];
+  /** Building footprints for the 3D city (`buildings` object layer, see world/buildings.ts). */
+  readonly buildings?: readonly TiledObjectSpec[];
   readonly properties?: readonly TiledProperty[];
 }
 
@@ -104,6 +106,7 @@ export function buildTiledMap(input: TiledMapInput): Record<string, unknown> {
 
   const roadLayers = input.roads ? [objectLayer(5, 'roads', input.roads)] : [];
   const gameObjects = objectLayer(4, 'objects', input.objects);
+  const buildingLayers = input.buildings ? [objectLayer(7, 'buildings', input.buildings)] : [];
 
   return {
     type: 'map',
@@ -117,7 +120,7 @@ export function buildTiledMap(input: TiledMapInput): Record<string, unknown> {
     height,
     tilewidth: TILESET.tileSize,
     tileheight: TILESET.tileSize,
-    nextlayerid: 7,
+    nextlayerid: input.buildings ? 8 : 7,
     nextobjectid: nextObjectId,
     ...(input.properties ? { properties: input.properties } : {}),
     layers: [
@@ -127,6 +130,7 @@ export function buildTiledMap(input: TiledMapInput): Record<string, unknown> {
       ...(input.roofs ? [tileLayer(6, 'roofs', input.roofs)] : []),
       tileLayer(3, 'above', input.above),
       gameObjects,
+      ...buildingLayers,
     ],
     tilesets: [
       {

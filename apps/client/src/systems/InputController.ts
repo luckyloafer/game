@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import type { MoveInput } from '@lifesim/shared';
+import { NO_MOVE, type TouchAction } from '../ui/touchInput';
 
 type Key = Phaser.Input.Keyboard.Key;
 
@@ -9,7 +10,8 @@ export type ZoomStep = -1 | 0 | 1;
  * Keyboard bindings: WASD / arrows move, E / Space interact, Enter or / opens chat, V toggles
  * voice chat, Esc cancels,
  * T toggles the world map, M changes area, + / - / 0 zoom, N cycles day/evening/night,
- * X toggles Christmas.
+ * X toggles Christmas, B switches between the 3D and 2D views, Z / C turn the camera and
+ * holding F charges an apple throw (released to throw).
  *
  * Action keys are latched from their `down` events rather than polled with JustDown:
  * Phaser processes queued key events once per frame, so a tap whose keydown and keyup land in
@@ -30,7 +32,15 @@ export class InputController {
   private christmasQueued = false;
   private chatQueued = false;
   private voiceQueued = false;
+  private buildingsQueued = false;
   private zoomQueued: ZoomStep | null = null;
+  private virtualMove: MoveInput = NO_MOVE;
+  private readonly turnLeft: Key;
+  private readonly turnRight: Key;
+  /** When the throw button went down (ms), while it is held. */
+  private chargeSince: number | null = null;
+  /** How long the throw button was held, once released (ms). */
+  private throwQueued: number | null = null;
 
   constructor(keyboard: Phaser.Input.Keyboard.KeyboardPlugin | null) {
     if (!keyboard) throw new Error('Keyboard input is not available');
@@ -75,6 +85,19 @@ export class InputController {
     onPress([K.X], () => {
       this.christmasQueued = true;
     });
+    onPress([K.B], () => {
+      this.buildingsQueued = true;
+    });
+    this.turnLeft = add(K.Z);
+    this.turnRight = add(K.C);
+    const throwKey = add(K.F);
+    throwKey.on(Phaser.Input.Keyboard.Events.DOWN, (_key: Key, event: KeyboardEvent) => {
+      if (!event.repeat) this.startCharge();
+    });
+    throwKey.on(Phaser.Input.Keyboard.Events.UP, () => {
+      this.releaseCharge();
+    });
+    this.actionKeys.push(throwKey);
     // Zoom keys differ between layouts/browsers (e.g. '=' is 187 in Chrome, 61 in Firefox),
     // so match on the produced character instead of a key code. Repeat is allowed here.
     keyboard.on(Phaser.Input.Keyboard.Events.ANY_KEY_DOWN, this.onAnyKeyDown);
@@ -89,12 +112,69 @@ export class InputController {
 
   readMove(): MoveInput {
     const anyDown = (keys: Key[]) => keys.some((k) => k.isDown);
+    const v = this.virtualMove;
     return {
-      up: anyDown(this.up),
-      down: anyDown(this.down),
-      left: anyDown(this.left),
-      right: anyDown(this.right),
+      up: anyDown(this.up) || v.up,
+      down: anyDown(this.down) || v.down,
+      left: anyDown(this.left) || v.left,
+      right: anyDown(this.right) || v.right,
     };
+  }
+
+  /** The on-screen joystick (touch devices), combined with the keyboard. */
+  setVirtualMove(move: MoveInput): void {
+    this.virtualMove = move;
+  }
+
+  /** An on-screen button press, handled exactly like its key. */
+  press(action: TouchAction): void {
+    switch (action) {
+      case 'interact':
+        this.interactQueued = true;
+        break;
+      case 'chat':
+        this.chatQueued = true;
+        break;
+      case 'buildings':
+        this.buildingsQueued = true;
+        break;
+      case 'exit':
+        this.changeAreaQueued = true;
+        break;
+      case 'throw-start':
+        this.startCharge();
+        break;
+      case 'throw-end':
+        this.releaseCharge();
+        break;
+    }
+  }
+
+  /** -1 / 0 / 1 while a camera-turn key is held. */
+  readTurn(): number {
+    return (this.turnRight.isDown ? 1 : 0) - (this.turnLeft.isDown ? 1 : 0);
+  }
+
+  /** Throw power building up while the throw button is held (0..1), or null. */
+  chargeLevel(now = performance.now()): number | null {
+    return this.chargeSince === null ? null : Math.min(1, (now - this.chargeSince) / 900);
+  }
+
+  /** How long the throw button was held (ms), once per release; null otherwise. */
+  consumeThrow(): number | null {
+    const queued = this.throwQueued;
+    this.throwQueued = null;
+    return queued;
+  }
+
+  private startCharge(): void {
+    this.chargeSince ??= performance.now();
+  }
+
+  private releaseCharge(): void {
+    if (this.chargeSince === null) return;
+    this.throwQueued = performance.now() - this.chargeSince;
+    this.chargeSince = null;
   }
 
   /** True once per key press (since the last call). */
@@ -146,6 +226,12 @@ export class InputController {
     return queued;
   }
 
+  consumeBuildings(): boolean {
+    const queued = this.buildingsQueued;
+    this.buildingsQueued = false;
+    return queued;
+  }
+
   consumeZoom(): ZoomStep | null {
     const queued = this.zoomQueued;
     this.zoomQueued = null;
@@ -153,7 +239,7 @@ export class InputController {
   }
 
   destroy(): void {
-    for (const key of this.actionKeys) key.removeAllListeners(Phaser.Input.Keyboard.Events.DOWN);
+    for (const key of this.actionKeys) key.removeAllListeners();
     this.keyboard.off(Phaser.Input.Keyboard.Events.ANY_KEY_DOWN, this.onAnyKeyDown);
   }
 }

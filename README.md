@@ -27,8 +27,9 @@ npm run dev          # game client on http://localhost:5173 (terminal 2)
 ```
 
 Pick an area on the start screen, or deep-link one: `http://localhost:5173/?area=dlf-cyber-city`.
-Open the game in a second browser (or a private window) to see another player walk around. Your
-display name is shown on the start screen (**Change name**); others see it above your head.
+Before you join an area you're asked for your **name** and **gender** (prefilled with your
+last choice); the gender picks your character's look, and others see your name above your head.
+Open the game in a second browser (or a private window) to see another player walk around.
 
 **Online and offline.** The built-in areas are played **online**: the game server owns the
 world (movement, doors, items, inventories, people, the clock) and every player in an area
@@ -40,18 +41,35 @@ Controls:
 
 | Key / input                     | Action                                                           |
 | ------------------------------- | ---------------------------------------------------------------- |
-| WASD / arrow keys               | Move                                                             |
+| WASD / arrow keys               | Move (relative to the camera in 3D)                              |
 | E / Space                       | Interact (talk to people, read signs, open doors, pick up items) |
+| F (hold, release)               | Throw an apple — hold longer for a harder throw                  |
+| Drag with the mouse / finger    | Turn the camera around you and tilt it (3D)                      |
+| Z / C                           | Turn the camera left / right (3D)                                |
 | Enter or `/`                    | Chat with players near you (Enter sends, Esc cancels)            |
 | V (or the **Voice** button)     | Voice chat on/off: talk to players near you with your microphone |
 | Mouse wheel, `+` / `−`, buttons | Zoom in / out (25 %–400 %); `0` or clicking the % resets         |
 | Click the minimap               | Teleport to that spot                                            |
 | T (or the **Map** button)       | Full-screen map — click anywhere to teleport; T/Esc close        |
+| B                               | 3D world on/off (Kenney 3D models, or the classic 2D tile view)  |
 | M                               | Back to the area picker (or the map editor / My maps)            |
 | Esc                             | Close dialogs / the map                                          |
 
 Teleports snap to the nearest tile you could walk to from the spawn (never into water, walls,
 closed doors or sealed buildings).
+
+**Phones and tablets:** a virtual joystick (bottom-left) moves you in 8 directions, and on-screen
+**Use**, **Throw** (hold to charge), **Chat**, **3D** and **Exit** buttons (bottom-right) do what
+E, F, Enter, B and M do; drag anywhere else on the screen to turn the camera. They appear
+automatically on touch screens (or on the first touch); the other HUD buttons (zoom, map, time,
+voice) are tappable too.
+
+**Throwing apples.** Apples are unlimited (with a short cooldown) and fly towards whoever is in
+front of you (auto-aim within ~12 tiles), arcing over the crowd. The server decides who gets hit
+and how hard: a soft throw makes people **flinch**, a harder one makes them **stumble** back, and
+a full-power throw knocks them **over** — they lie on the ground for a moment, get up and tell
+you what they think of it. Players react the same way (and can't move while stunned). Missed
+apples splat on walls or the ground.
 
 ## Talking to other players
 
@@ -84,6 +102,16 @@ closed doors or sealed buildings).
   Merry Christmas and tell you where the tree is. The plaza is listed on the world map.
 - Offline choices are remembered in this browser. Decorations are planned automatically for any
   map (including your own editor maps), deterministically, so everyone sees the same scene.
+
+## Street festival
+
+Every area is in festival mode all year: the streets around the start are lined with roadside
+**stalls and carts** — idli-vada, dosa, chai, pani puri, bhutta, fruit, sugarcane juice, toys,
+balloons, bangles, flowers and kulfi — each with a vendor shouting their wares, strings of
+colourful **bunting** across the roads, wandering **revellers**, and **drummers**. In the
+evening the stall bulbs glow and **fireworks** go off over the crowd. Like Christmas, the
+festival is planned deterministically from the map (`packages/shared/src/festival/festival.ts`),
+so every player sees the same stalls.
 
 ## Map editor
 
@@ -129,19 +157,19 @@ while playing them.
 
 ## Scripts
 
-| Command                           | What it does                                                        |
-| --------------------------------- | ------------------------------------------------------------------- |
-| `npm run dev`                     | Start the client dev server with HMR                                |
-| `npm run dev:server`              | Start the game server (restarts on changes)                         |
-| `npm run start:server`            | Run the built game server (`apps/server/dist`; reads `.env`)        |
-| `npm run build`                   | Type-check and build every workspace                                |
-| `npm run preview`                 | Serve the production build locally (production CSP headers)         |
-| `npm run check`                   | Everything CI runs: format, lint, typecheck, test, build            |
-| `npm test`                        | Run unit tests (Vitest)                                             |
-| `npm run lint`                    | ESLint (type-aware, strict, zero warnings)                          |
-| `npm run assets:generate`         | Rebuild art from the Kenney packs and the Maple Town map            |
-| `npm run map:import -- <area-id>` | Import a real-world area from OpenStreetMap (`--list`, `--refresh`) |
-| `npm run audit:prod`              | Fail on high/critical vulnerabilities in runtime deps               |
+| Command                           | What it does                                                            |
+| --------------------------------- | ----------------------------------------------------------------------- |
+| `npm run dev`                     | Start the client dev server with HMR                                    |
+| `npm run dev:server`              | Start the game server (restarts on changes)                             |
+| `npm run start:server`            | Run the built game server (`apps/server/dist`; reads `.env`)            |
+| `npm run build`                   | Type-check and build every workspace                                    |
+| `npm run preview`                 | Serve the production build locally (production CSP headers)             |
+| `npm run check`                   | Everything CI runs: format, lint, typecheck, test, build                |
+| `npm test`                        | Run unit tests (Vitest)                                                 |
+| `npm run lint`                    | ESLint (type-aware, strict, zero warnings)                              |
+| `npm run assets:generate`         | Rebuild art and 3D models from the Kenney packs, and the Maple Town map |
+| `npm run map:import -- <area-id>` | Import a real-world area from OpenStreetMap (`--list`, `--refresh`)     |
+| `npm run audit:prod`              | Fail on high/critical vulnerabilities in runtime deps                   |
 
 ## Project structure
 
@@ -158,8 +186,10 @@ while playing them.
 │   │       └── main.ts          # Entry point
 │   └── client/                  # Phaser game (browser)
 │       ├── public/assets/       # Static assets served as-is
-│       │   └── maps/            # areas.json (area list) + one Tiled map per area
+│       │   ├── maps/            # areas.json (area list) + one Tiled map per area
+│       │   └── models/          # Kenney 3D city-kit models (GLB) + catalog.json (generated)
 │       └── src/
+│           ├── city3d/          # 3D buildings: layout, camera, three.js renderer, Phaser layer
 │           ├── config/          # Game config, asset keys, scene keys, depth layers
 │           ├── core/            # Typed event bus, services, area registry, viewport
 │           ├── editor/          # Map editor session state + forms
@@ -184,9 +214,9 @@ while playing them.
 │           ├── text/            # Sanitising untrusted text
 │           └── world/           # Map parsing/validation + Tiled writer, tileset ids, areas
 ├── tools/                       # Content pipeline (Node, not shipped to players)
-│   ├── vendor/kenney/           # Kenney CC0 source packs (tiles, characters, UI, font) + licences
+│   ├── vendor/kenney/           # Kenney CC0 source packs (tiles, characters, UI, font, 3D city kits) + licences
 │   └── src/
-│       ├── assets/              # Builds tileset/sprites/UI from Kenney art + Maple Town map
+│       ├── assets/              # Builds tileset/sprites/UI/3D models from Kenney art + Maple Town map
 │       ├── osm/                 # OpenStreetMap importer
 │       └── tiled/               # Area manifest writer (+ re-exports of the shared Tiled writer)
 ├── docs/                        # Architecture and security docs
@@ -282,6 +312,23 @@ these say in-game that they are not from map data.
 
 Everything above the ground floor fades away with the roof while you are inside.
 
+**3D world.** By default the whole area is shown in 3D (press **B** for the classic 2D tile view).
+The importer writes each building's footprint (tile-aligned rectangles), kind and storeys to a
+`buildings` object layer; the game stands Kenney [City Kit](https://kenney.nl/assets/city-kit-commercial)
+models on it — suburban homes, commercial blocks and towers, industrial sheds — stretched to
+fill the footprint, with real height, sun shadows and lit windows at night. The ground (grass,
+paving, water) is drawn from the map's tiles, roads are 3D strips, and trees, street lamps,
+benches, cars, autos, stalls, bunting and items are 3D models. Players and people are animated
+Kenney Mini Characters (walk, idle, throw, flinch, fall). The camera orbits around you: drag or
+press Z / C to turn it, zoom with the wheel. The building you walk into (or one that hides you)
+turns see-through, so interiors work as before. Maps without the layer (e.g. editor maps) get
+footprints derived from their roofs. three.js is only downloaded when an area opens in 3D, and
+the game falls back to 2D when WebGL isn't available.
+
+**Street-front shops.** Real cities have more small businesses than OpenStreetMap lists, so the
+importer turns some untagged road-facing buildings near busy roads into named cafés,
+restaurants, tiffin centres and shops (deterministically).
+
 **Streets and people.** The importer also brings the streets to life:
 
 - **Street scenery:** street lights every ~30 m, avenue trees of five species (neem, ashoka,
@@ -342,6 +389,10 @@ Conventions (validated at load time by `parseWorldMap`):
   ground and decor layers (visual only — walkability still comes from the tiles). Properties:
   `surface` (`asphalt` | `concrete` | `dirt`), `width` (px), and optional `centerLine`,
   `capStart`, `capEnd` (bool). Validated by `parseRoads`.
+- Optional object layer `buildings`: tile-aligned **rectangles** forming the 3D buildings
+  (visual only). Properties: `building` (int id; rectangles with the same id form one building),
+  `buildingKind` (`house` | `shop` | `office` | `civic` | `industrial`) and `levels` (int storeys).
+  Validated by `parseBuildings`.
 
 ## Art & credits
 
@@ -354,6 +405,15 @@ domain — credit appreciated, not required):
 | [RPG Urban Pack](https://kenney.nl/assets/rpg-urban-pack)               | animated characters, water                                                             |
 | [UI Pack](https://kenney.nl/assets/ui-pack)                             | panels, buttons, key caps, map frame                                                   |
 | [Kenney Fonts](https://kenney.nl/assets/kenney-fonts)                   | "Kenney Future" headings                                                               |
+| [City Kit (Commercial)](https://kenney.nl/assets/city-kit-commercial)   | 3D shops, apartment blocks and office towers                                           |
+| [City Kit (Suburban)](https://kenney.nl/assets/city-kit-suburban)       | 3D homes                                                                               |
+| [City Kit (Industrial)](https://kenney.nl/assets/city-kit-industrial)   | 3D warehouses, sheds and works                                                         |
+| [City Kit (Roads)](https://kenney.nl/assets/city-kit-roads)             | 3D street lamps                                                                        |
+| [Mini Characters](https://kenney.nl/assets/mini-characters)             | animated 3D players and people                                                         |
+| [Nature Kit](https://kenney.nl/assets/nature-kit)                       | 3D trees, plants and rocks                                                             |
+| [Car Kit](https://kenney.nl/assets/car-kit)                             | 3D cars, taxis and vans                                                                |
+| [Holiday Kit](https://kenney.nl/assets/holiday-kit)                     | 3D Christmas tree, gifts and lights                                                    |
+| [Food Kit](https://kenney.nl/assets/food-kit)                           | 3D apples and stall food                                                               |
 
 The source packs live in `tools/vendor/kenney` (with their licence files). `npm run
 assets:generate` stitches them into the game's 32 px tileset (16 px art scaled 2x), builds 4
@@ -365,6 +425,8 @@ the pipeline and the map editor).
 
 Buildings are drawn in Kenney's ¾ view: roofs cover the building, the south facade (with doors,
 shop windows and awnings) stays visible, and a building's roof fades away while you're inside.
+With the 3D world on, an orbiting three.js camera looks at Kenney's 3D models instead; the
+pipeline bakes, quantizes and catalogues them (`tools/src/assets/cityModels.ts`).
 
 ## Documentation
 

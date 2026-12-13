@@ -1,5 +1,7 @@
+import { PLAYER } from '../constants/game';
 import { distance, type Vec2 } from '../math/vector';
-import { facingFromVector, type Direction } from '../movement/movement';
+import { facingFromVector, moveWithCollision, type Direction } from '../movement/movement';
+import { THROW, type Reaction } from '../sim/throwing';
 import type { CollisionGrid } from '../world/CollisionGrid';
 import { findNearestTile, standingPointInTile, tileOf } from '../world/reachability';
 import type { NpcSpawn } from './npcSpawn';
@@ -35,6 +37,13 @@ export const NPC_TUNING = {
 /** How far (tiles) someone whose spawn got covered by a prop looks for a new home tile. */
 const HOME_SEARCH_TILES = 3;
 
+/** What people shout when an apple hits them, by how hard. */
+const HIT_LINES: Readonly<Record<Reaction, readonly string[]>> = {
+  flinch: ['Hey!', 'Oi!', 'What was that?', 'Arey!'],
+  stumble: ['Ouch! Who threw that?', 'Arey baba!', 'Watch it!', 'Not funny!'],
+  fall: ['Aiyyo! I fell!', 'Ammaaa!', 'Oof! My back!', 'Help, I am down!'],
+};
+
 type Mode =
   | { readonly kind: 'idle'; readonly until: number }
   | {
@@ -45,7 +54,8 @@ type Mode =
       readonly then: Then;
     }
   | { readonly kind: 'work'; readonly until: number }
-  | { readonly kind: 'talk' };
+  | { readonly kind: 'talk' }
+  | { readonly kind: 'hurt'; readonly until: number };
 
 /** What happens on arrival. */
 type Then = { readonly kind: 'idle' } | { readonly kind: 'work'; readonly facing: Direction };
@@ -85,6 +95,8 @@ export class NpcAgent {
   talks = 0;
   /** False while they are away (e.g. gone home for the night); absent people are hidden. */
   present = true;
+  /** Reacting to being hit by an apple (can't walk meanwhile), or null. */
+  reaction: Reaction | null = null;
 
   /** @internal */ mode: Mode = { kind: 'idle', until: 0 };
   /** @internal */ region: Set<number> | null = null;
@@ -242,9 +254,37 @@ export class NpcSimulation {
     if (a?.mode.kind === 'talk') a.mode = { kind: 'idle', until: this.time + 1 + a.random() * 2 };
   }
 
+  /**
+   * Someone was hit by an apple: pushed along `dir`, stunned for the reaction, and they say so.
+   * Returns false when they can't be hit (away).
+   */
+  hit(id: number, dir: Vec2, reaction: Reaction): boolean {
+    const a = this.byId.get(id);
+    if (!a?.present) return false;
+    const push = THROW.KNOCKBACK_PX[reaction];
+    if (push > 0) {
+      a.position = moveWithCollision(a.position, dir, push, 1, PLAYER.HITBOX, this.world.grid);
+    }
+    a.facing = facingFromVector({ x: -dir.x, y: -dir.y }, a.facing);
+    a.moving = false;
+    a.activity = null;
+    a.reaction = reaction;
+    a.mode = { kind: 'hurt', until: this.time + THROW.REACTION_MS[reaction] / 1000 };
+    const lines = HIT_LINES[reaction];
+    this.say(a, lines[Math.floor(a.random() * lines.length)] ?? 'Hey!');
+    return true;
+  }
+
   /** Returns true when a path search was spent. */
   private step(a: NpcAgent, dt: number, player: Vec2, near: number, canPlan: boolean): boolean {
     const mode = a.mode;
+
+    if (mode.kind === 'hurt') {
+      if (this.time < mode.until) return false;
+      a.reaction = null;
+      a.mode = { kind: 'idle', until: this.time + 0.5 + a.random() };
+      return false;
+    }
 
     if (mode.kind === 'talk') {
       // Everyone walked away: carry on.

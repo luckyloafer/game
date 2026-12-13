@@ -12,11 +12,107 @@ body,
   height: 100%;
   overflow: hidden;
   background: #1b1d23;
+  /* Phones: dragging the joystick must not scroll, zoom or select the page. */
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 canvas {
   display: block;
   image-rendering: pixelated;
+  touch-action: none;
+}
+
+/* ---- 3D world: drawn behind the game canvas, with DOM labels between the two ---- */
+
+#game-root {
+  position: relative;
+}
+
+#game-root > canvas {
+  position: relative;
+  z-index: 2;
+}
+
+#game-root > canvas.ls-world3d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  image-rendering: auto;
+}
+
+.ls-labels {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  font:
+    bold 12px 'Segoe UI',
+    system-ui,
+    -apple-system,
+    Roboto,
+    Arial,
+    sans-serif;
+}
+
+.ls-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.ls-label__icon {
+  display: inline-block;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+.ls-label--name span:last-child {
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #fff;
+  background: #1b2a44cc;
+}
+
+.ls-label--speech span:last-child,
+.ls-label--chat span:last-child {
+  max-width: 220px;
+  white-space: normal;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: #33364a;
+  background: #ffffffee;
+  box-shadow: 0 2px 0 #0002;
+}
+
+.ls-label--chat span:last-child {
+  border: 2px solid #2e86de;
+}
+
+.ls-label--place span:last-child {
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #33364a;
+  background: #ffffffd9;
+}
+
+.ls-label--charge span:last-child {
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: #ffd32a;
+  background: #1b1d23cc;
+  letter-spacing: 1px;
 }
 
 /* ---- Modal forms (map editor): Kenney UI art via border-image ---- */

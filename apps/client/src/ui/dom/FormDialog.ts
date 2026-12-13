@@ -33,6 +33,9 @@ export type FormField =
       readonly label: string;
       readonly value: string;
       readonly options: readonly { readonly value: string; readonly label: string }[];
+      /** Shown first with an empty value; with `required`, a real option must be picked. */
+      readonly placeholder?: string;
+      readonly required?: boolean;
     }
   | {
       readonly kind: 'checkbox';
@@ -136,11 +139,18 @@ export function showForm(game: Phaser.Game, options: FormOptions): Promise<FormR
         }
         case 'select': {
           const s = el('select', 'ls-input');
+          if (field.placeholder !== undefined) {
+            const o = el('option', undefined, field.placeholder);
+            o.value = '';
+            o.disabled = true;
+            s.append(o);
+          }
           for (const option of field.options) {
             const o = el('option', undefined, option.label);
             o.value = option.value;
             s.append(o);
           }
+          s.required = field.required ?? false;
           s.value = field.value;
           input = s;
           break;

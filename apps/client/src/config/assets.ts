@@ -5,12 +5,14 @@ import {
   type Direction,
   type ItemId,
   type PlaceCategory,
+  type PlayerGender,
 } from '@lifesim/shared';
 
 export const AssetKeys = {
   TILESET_WORLD: 'tiles-world',
   AREA_MANIFEST: 'area-manifest',
   PLAYER: 'sprite-player',
+  PLAYER_FEMALE: 'sprite-player-female',
   NPCS: 'sprite-npcs',
   EMOTES: 'sprite-emotes',
   FESTIVE: 'sprite-festive',
@@ -26,6 +28,7 @@ export const AssetPaths = {
   TILESET_WORLD: 'assets/tilesets/world.png',
   AREA_MANIFEST: AREA_MANIFEST_PATH,
   PLAYER: 'assets/sprites/player.png',
+  PLAYER_FEMALE: 'assets/sprites/player-female.png',
   NPCS: 'assets/sprites/npcs.png',
   EMOTES: 'assets/sprites/emotes.png',
   FESTIVE: 'assets/sprites/festive.png',
@@ -48,6 +51,10 @@ export const mapCacheKey = (areaId: string): string => `map:${areaId}`;
 export const TILED_TILESET_NAME = TILESET.name;
 
 export const SPRITE_FRAME_SIZE = 32;
+
+/** Character sheet for a player's chosen gender. */
+export const playerTexture = (gender: PlayerGender): string =>
+  gender === 'female' ? AssetKeys.PLAYER_FEMALE : AssetKeys.PLAYER;
 
 /** Character sheets: one row per direction, columns = idle, step A, step B. */
 export const CHARACTER = {

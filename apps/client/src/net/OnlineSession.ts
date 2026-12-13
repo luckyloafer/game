@@ -1,12 +1,15 @@
 import { Client, type Room } from '@colyseus/sdk';
 import {
+  appleMessageSchema,
   AREA_ROOM,
   chatMessageSchema,
   CLIENT_MESSAGES,
   dialogMessageSchema,
   inventoryMessageSchema,
+  isPlayerGender,
   NET,
   NPC_ACTIVITIES,
+  REACTIONS,
   SERVER_MESSAGES,
   signalMessageSchema,
   TIMES_OF_DAY,
@@ -15,10 +18,13 @@ import {
   type AreaStateView,
   type ChristmasDecorPlan,
   type Direction,
+  type FestivalDecorPlan,
   type InputFrame,
   type JoinOptions,
   type NpcActivity,
   type NpcProfile,
+  type PlayerGender,
+  type Reaction,
   type SignalKind,
   type TimeOfDay,
   type Vec2,
@@ -66,16 +72,22 @@ interface MutableNpc extends Smoothed {
   speech: string | null;
   present: boolean;
   isTalking: boolean;
+  reaction: Reaction | null;
 }
 
 /** Another player (assignable to OtherPlayer). */
 interface MutablePlayer extends Smoothed {
   readonly id: string;
   readonly name: string;
+  readonly gender: PlayerGender;
   facing: Direction;
   moving: boolean;
   voice: boolean;
+  reaction: Reaction | null;
 }
+
+const toReaction = (value: string): Reaction | null =>
+  (REACTIONS as readonly string[]).includes(value) ? (value as Reaction) : null;
 
 function glide(s: Smoothed, x: number, y: number, k: number): void {
   s.target = { x, y };
@@ -106,6 +118,7 @@ export class OnlineSession implements WorldSession {
   readonly online = true;
   readonly people: readonly NpcProfile[];
   readonly christmas: ChristmasDecorPlan;
+  readonly festival: FestivalDecorPlan;
   readonly voice: VoiceConfig;
   private listener: SessionListener | undefined;
   private readonly npcs = new Map<number, MutableNpc>();
@@ -124,6 +137,7 @@ export class OnlineSession implements WorldSession {
   ) {
     this.people = welcome.npcs;
     this.christmas = welcome.christmas;
+    this.festival = welcome.festival;
     this.voice = welcome.voice;
     for (const p of welcome.npcs) {
       this.npcs.set(p.id, {
@@ -135,6 +149,7 @@ export class OnlineSession implements WorldSession {
         speech: null,
         present: false,
         isTalking: false,
+        reaction: null,
       });
     }
   }
@@ -192,6 +207,10 @@ export class OnlineSession implements WorldSession {
         const message = parse(signalMessageSchema, payload, SERVER_MESSAGES.SIGNAL);
         if (message) this.listener?.signal(message);
       }),
+      room.onMessage(SERVER_MESSAGES.APPLE, (payload: unknown) => {
+        const message = parse(appleMessageSchema, payload, SERVER_MESSAGES.APPLE);
+        if (message) this.listener?.apple(message);
+      }),
     );
     const onLeave = () => {
       if (!this.disposed) this.listener?.disconnected();
@@ -247,7 +266,7 @@ export class OnlineSession implements WorldSession {
 
   self(): AuthoritativeSelf | undefined {
     const me = this.room.state.players.get(this.room.sessionId);
-    return me ? { x: me.x, y: me.y, seq: me.seq } : undefined;
+    return me ? { x: me.x, y: me.y, seq: me.seq, reaction: toReaction(me.reaction) } : undefined;
   }
 
   isDoorOpen(id: number): boolean {
@@ -282,6 +301,16 @@ export class OnlineSession implements WorldSession {
   teleport(x: number, y: number): void {
     this.flush();
     this.send(CLIENT_MESSAGES.TELEPORT, { x: Math.max(0, x), y: Math.max(0, y) });
+  }
+
+  throwApple(dx: number, dy: number, power: number): void {
+    const clamp = (v: number, lo: number) => Math.min(1, Math.max(lo, Number.isFinite(v) ? v : 0));
+    this.flush();
+    this.send(CLIENT_MESSAGES.THROW, {
+      dx: clamp(dx, -1),
+      dy: clamp(dy, -1),
+      power: clamp(power, 0),
+    });
   }
 
   update(deltaMs: number): void {
@@ -323,6 +352,7 @@ export class OnlineSession implements WorldSession {
       npc.speech = s.speech === '' ? null : s.speech.slice(0, 200);
       npc.present = s.present;
       npc.isTalking = s.talking;
+      npc.reaction = toReaction(s.reaction);
     });
 
     const seen = new Set<string>();
@@ -334,11 +364,13 @@ export class OnlineSession implements WorldSession {
         p = {
           id,
           name: s.name.slice(0, 32),
+          gender: isPlayerGender(s.gender) ? s.gender : 'male',
           position: { x: s.x, y: s.y },
           target: { x: s.x, y: s.y },
           facing: 'down',
           moving: false,
           voice: false,
+          reaction: null,
         };
         this.players.set(id, p);
       }
@@ -346,6 +378,7 @@ export class OnlineSession implements WorldSession {
       p.facing = toDirection(s.facing);
       p.moving = s.moving;
       p.voice = s.voice;
+      p.reaction = toReaction(s.reaction);
     });
     for (const id of this.players.keys()) if (!seen.has(id)) this.players.delete(id);
   }

@@ -276,6 +276,8 @@ export function generateTileset(): void {
 
 /** Which of the six Kenney RPG Urban people is the player (the others are free for NPCs). */
 export const PLAYER_CHARACTER = 0;
+/** The player's look when they join as female (the "woman" base character). */
+export const PLAYER_CHARACTER_FEMALE = 1;
 
 export function generateCharacterSheet(file: string, character: number): void {
   const dirs = ['down', 'left', 'right', 'up'] as const;

@@ -1,4 +1,4 @@
-import type { PlaceCategory, Vec2 } from '@lifesim/shared';
+import type { BuildingKind, PlaceCategory, Vec2 } from '@lifesim/shared';
 import {
   facadePartFor,
   facadeTile,
@@ -252,6 +252,46 @@ export function estimateLevels(b: Building, metersPerTile: number): number {
 export const facadeRowsFor = (levels: number): number =>
   levels <= 1 ? 0 : levels <= 3 ? 1 : levels <= 6 ? 2 : 3;
 
+/** OSM `building=*` values drawn with the industrial city kit (sheds, warehouses, works). */
+const INDUSTRIAL_BUILDINGS = new Set([
+  'industrial',
+  'warehouse',
+  'factory',
+  'manufacture',
+  'garage',
+  'garages',
+  'shed',
+  'hangar',
+  'service',
+  'storage_tank',
+  'transformer_tower',
+]);
+
+/** Which Kenney 3D city kit models stand in for the building (see BUILDING_KINDS). */
+export function buildingKind(b: Building): BuildingKind {
+  if (INDUSTRIAL_BUILDINGS.has(b.tags.building ?? '') || b.category === 'fuel') return 'industrial';
+  switch (b.category) {
+    case 'house':
+      return 'house';
+    case 'office':
+      return 'office';
+    case 'shop':
+    case 'stall':
+    case 'food':
+    case 'cafe':
+    case 'bank':
+    case 'gym':
+      return 'shop';
+    case 'hotel':
+    case 'pg':
+    case 'health':
+    case 'education':
+    case 'community':
+    case 'worship':
+      return 'civic';
+  }
+}
+
 const TUNING = {
   /** Doors on one building are at least this many tiles apart. */
   DOOR_SPACING: 12,
@@ -354,6 +394,74 @@ export function categorizeBuildings<
     }
   }
   return absorbed;
+}
+
+/** Eateries and shops given to homes on busy street frontage (festival-season streets). */
+const FRONTAGE_NAMES: Readonly<Record<'food' | 'cafe' | 'shop', readonly string[]>> = {
+  food: [
+    'Sri Krishna Tiffins',
+    'Annapurna Meals',
+    'Bawarchi Express',
+    'Chutneys Corner',
+    'Paradise Biryani Point',
+    'Udupi Grand',
+    'Ruchi Dosa House',
+  ],
+  cafe: ['Irani Chai Cafe', 'Cafe Niloufer', 'Brew & Bun', 'Filter Kaapi Corner', 'Chai Point'],
+  shop: [
+    'Toy World',
+    'Balaji Kirana',
+    'Lakshmi Sweets',
+    'Fancy Bangle Store',
+    'Gift Corner',
+    'Festival Bazaar',
+  ],
+};
+
+const FRONTAGE = {
+  /** Share of eligible homes that run a business on their ground floor. */
+  SHARE: 0.4,
+  /** Their walls are at most this many tiles from a road. */
+  MAX_ROAD_TILES: 3,
+  MIN_CELLS: 12,
+  MAX_CELLS: 400,
+} as const;
+
+/**
+ * Hyderabad's streets are mixed-use: many homes facing a road run a tiffin centre, an Irani
+ * café or a shop downstairs. Untagged homes on the street frontage become one, deterministically
+ * (OSM rarely maps them). Returns how many were converted.
+ */
+export function addStreetFrontage(
+  g: WorldGrid,
+  buildings: Building[],
+  roadDistance: Int32Array,
+): number {
+  let converted = 0;
+  for (const b of buildings) {
+    if (b.category !== 'house' || placeCategoryFromTags(b.tags) !== null || b.name !== null)
+      continue;
+    if (b.cells.length < FRONTAGE.MIN_CELLS || b.cells.length > FRONTAGE.MAX_CELLS) continue;
+    let nearest = Infinity;
+    for (const wall of b.walls) {
+      const [x, y] = g.xy(wall);
+      for (const [dx, dy] of DIRS4) {
+        if (!g.inBounds(x + dx, y + dy)) continue;
+        const d = roadDistance[g.idx(x + dx, y + dy)] ?? -1;
+        if (d >= 0) nearest = Math.min(nearest, d);
+      }
+    }
+    if (nearest > FRONTAGE.MAX_ROAD_TILES) continue;
+    const roll = cellNoise(b.id, 7, 141);
+    if (roll >= FRONTAGE.SHARE) continue;
+    const kind =
+      roll < FRONTAGE.SHARE * 0.45 ? 'food' : roll < FRONTAGE.SHARE * 0.7 ? 'cafe' : 'shop';
+    const names = FRONTAGE_NAMES[kind];
+    b.category = kind;
+    b.name = names[Math.floor(cellNoise(b.id, 8, 142) * names.length)] ?? null;
+    converted++;
+  }
+  return converted;
 }
 
 export function paintBuilding(g: WorldGrid, b: Building): void {

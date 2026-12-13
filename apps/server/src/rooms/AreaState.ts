@@ -8,12 +8,14 @@ import type { AreaStateView, NpcStateView, PlayerStateView } from '@lifesim/shar
 export const PlayerState = schema(
   {
     name: t.string().default(''),
+    gender: t.string().default('male'),
     x: t.float64().default(0),
     y: t.float64().default(0),
     facing: t.string().default('down'),
     moving: t.boolean().default(false),
     seq: t.uint32().default(0),
     voice: t.boolean().default(false),
+    reaction: t.string().default(''),
   },
   'PlayerState',
 );
@@ -29,6 +31,7 @@ export const NpcState = schema(
     speech: t.string().default(''),
     present: t.boolean().default(true),
     talking: t.boolean().default(false),
+    reaction: t.string().default(''),
   },
   'NpcState',
 );

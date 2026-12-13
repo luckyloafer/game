@@ -1,0 +1,2228 @@
+{
+ "version": 1,
+ "kits": {
+  "commercial": {
+   "texture": "assets/models/commercial/colormap.png"
+  },
+  "suburban": {
+   "texture": "assets/models/suburban/colormap.png"
+  },
+  "industrial": {
+   "texture": "assets/models/industrial/colormap.png"
+  },
+  "roads": {
+   "texture": "assets/models/roads/colormap.png"
+  },
+  "nature": {},
+  "cars": {
+   "texture": "assets/models/cars/colormap.png"
+  },
+  "holiday": {
+   "texture": "assets/models/holiday/colormap.png"
+  },
+  "food": {
+   "texture": "assets/models/food/colormap.png"
+  }
+ },
+ "models": [
+  {
+   "id": "commercial/building-a",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-a.glb",
+   "size": [
+    0.884,
+    1.293,
+    0.94
+   ],
+   "min": [
+    -0.442,
+    0,
+    -0.47
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "shop",
+    "office"
+   ],
+   "floors": 3
+  },
+  {
+   "id": "commercial/building-b",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-b.glb",
+   "size": [
+    0.97,
+    1.293,
+    0.94
+   ],
+   "min": [
+    -0.485,
+    0,
+    -0.47
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "shop",
+    "office"
+   ],
+   "floors": 3
+  },
+  {
+   "id": "commercial/building-c",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-c.glb",
+   "size": [
+    0.884,
+    0.893,
+    1.09
+   ],
+   "min": [
+    -0.442,
+    0,
+    -0.545
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "shop"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "commercial/building-d",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-d.glb",
+   "size": [
+    0.84,
+    1.293,
+    0.9
+   ],
+   "min": [
+    -0.42,
+    0,
+    -0.45
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "shop",
+    "office"
+   ],
+   "floors": 3
+  },
+  {
+   "id": "commercial/building-e",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-e.glb",
+   "size": [
+    1.64,
+    0.893,
+    1.008
+   ],
+   "min": [
+    -0.82,
+    0,
+    -0.504
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "shop"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "commercial/building-f",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-f.glb",
+   "size": [
+    0.84,
+    1.693,
+    1.03
+   ],
+   "min": [
+    -0.42,
+    0,
+    -0.515
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "shop",
+    "office"
+   ],
+   "floors": 4
+  },
+  {
+   "id": "commercial/building-g",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-g.glb",
+   "size": [
+    0.97,
+    1.693,
+    0.922
+   ],
+   "min": [
+    -0.485,
+    0,
+    -0.461
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "shop",
+    "office"
+   ],
+   "floors": 4
+  },
+  {
+   "id": "commercial/building-h",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-h.glb",
+   "size": [
+    0.884,
+    1.293,
+    1.008
+   ],
+   "min": [
+    -0.442,
+    0,
+    -0.504
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "shop",
+    "office"
+   ],
+   "floors": 3
+  },
+  {
+   "id": "commercial/building-i",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-i.glb",
+   "size": [
+    1.24,
+    1.68,
+    1.302
+   ],
+   "min": [
+    -0.62,
+    0,
+    -0.651
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "shop",
+    "office"
+   ],
+   "floors": 4
+  },
+  {
+   "id": "commercial/building-j",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-j.glb",
+   "size": [
+    2.084,
+    1.693,
+    1.34
+   ],
+   "min": [
+    -1.042,
+    0,
+    -0.67
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "shop",
+    "office"
+   ],
+   "floors": 4
+  },
+  {
+   "id": "commercial/building-k",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-k.glb",
+   "size": [
+    2.084,
+    1.47,
+    0.942
+   ],
+   "min": [
+    -1.042,
+    0,
+    -0.471
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "shop",
+    "office"
+   ],
+   "floors": 4
+  },
+  {
+   "id": "commercial/building-l",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-l.glb",
+   "size": [
+    1.37,
+    2.27,
+    1.402
+   ],
+   "min": [
+    -0.685,
+    0,
+    -0.701
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "office"
+   ],
+   "floors": 5
+  },
+  {
+   "id": "commercial/building-m",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-m.glb",
+   "size": [
+    1.24,
+    3.15,
+    1.242
+   ],
+   "min": [
+    -0.62,
+    0,
+    -0.621
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "office"
+   ],
+   "floors": 8
+  },
+  {
+   "id": "commercial/building-n",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-n.glb",
+   "size": [
+    2.32,
+    2.48,
+    1.82
+   ],
+   "min": [
+    -1.16,
+    0,
+    -0.91
+   ],
+   "kinds": [
+    "civic",
+    "house",
+    "office"
+   ],
+   "floors": 6
+  },
+  {
+   "id": "commercial/building-skyscraper-a",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-skyscraper-a.glb",
+   "size": [
+    1.36,
+    2.88,
+    1.36
+   ],
+   "min": [
+    -0.68,
+    0,
+    -0.68
+   ],
+   "kinds": [
+    "office"
+   ],
+   "floors": 7
+  },
+  {
+   "id": "commercial/building-skyscraper-b",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-skyscraper-b.glb",
+   "size": [
+    1.36,
+    4.48,
+    1.36
+   ],
+   "min": [
+    -0.68,
+    0,
+    -0.68
+   ],
+   "kinds": [
+    "office"
+   ],
+   "floors": 11
+  },
+  {
+   "id": "commercial/building-skyscraper-c",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-skyscraper-c.glb",
+   "size": [
+    1.28,
+    4.08,
+    1.388
+   ],
+   "min": [
+    -0.64,
+    0,
+    -0.694
+   ],
+   "kinds": [
+    "office"
+   ],
+   "floors": 10
+  },
+  {
+   "id": "commercial/building-skyscraper-d",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-skyscraper-d.glb",
+   "size": [
+    1.28,
+    5.47,
+    1.388
+   ],
+   "min": [
+    -0.64,
+    0,
+    -0.694
+   ],
+   "kinds": [
+    "office"
+   ],
+   "floors": 13
+  },
+  {
+   "id": "commercial/building-skyscraper-e",
+   "kit": "commercial",
+   "file": "assets/models/commercial/building-skyscraper-e.glb",
+   "size": [
+    1.295,
+    4.08,
+    1.242
+   ],
+   "min": [
+    -0.647,
+    0,
+    -0.621
+   ],
+   "kinds": [
+    "office"
+   ],
+   "floors": 10
+  },
+  {
+   "id": "suburban/building-type-a",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-a.glb",
+   "size": [
+    1.3,
+    0.834,
+    1.028
+   ],
+   "min": [
+    -0.65,
+    0,
+    -0.514
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "suburban/building-type-b",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-b.glb",
+   "size": [
+    1.828,
+    1.138,
+    1.14
+   ],
+   "min": [
+    -0.914,
+    0,
+    -0.57
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-c",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-c.glb",
+   "size": [
+    1.286,
+    1.034,
+    1.028
+   ],
+   "min": [
+    -0.643,
+    0,
+    -0.514
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-d",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-d.glb",
+   "size": [
+    1.756,
+    1.238,
+    1.028
+   ],
+   "min": [
+    -0.878,
+    0,
+    -0.514
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-e",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-e.glb",
+   "size": [
+    1.3,
+    1.138,
+    1.028
+   ],
+   "min": [
+    -0.65,
+    0,
+    -0.514
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-f",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-f.glb",
+   "size": [
+    1.428,
+    1.138,
+    1.406
+   ],
+   "min": [
+    -0.714,
+    0,
+    -0.703
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-g",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-g.glb",
+   "size": [
+    1.45,
+    0.768,
+    1.178
+   ],
+   "min": [
+    -0.725,
+    0,
+    -0.589
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "suburban/building-type-h",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-h.glb",
+   "size": [
+    1.3,
+    0.737,
+    0.916
+   ],
+   "min": [
+    -0.65,
+    0,
+    -0.458
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "suburban/building-type-i",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-i.glb",
+   "size": [
+    1.286,
+    0.737,
+    1.028
+   ],
+   "min": [
+    -0.643,
+    0,
+    -0.514
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "suburban/building-type-j",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-j.glb",
+   "size": [
+    1.37,
+    1.038,
+    0.916
+   ],
+   "min": [
+    -0.685,
+    0,
+    -0.458
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-k",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-k.glb",
+   "size": [
+    0.921,
+    1.15,
+    1.02
+   ],
+   "min": [
+    -0.46,
+    0,
+    -0.51
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-l",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-l.glb",
+   "size": [
+    1.034,
+    1.049,
+    1.02
+   ],
+   "min": [
+    -0.517,
+    0,
+    -0.51
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-m",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-m.glb",
+   "size": [
+    1.428,
+    0.737,
+    1.428
+   ],
+   "min": [
+    -0.714,
+    0,
+    -0.714
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "suburban/building-type-n",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-n.glb",
+   "size": [
+    1.784,
+    1.138,
+    1.378
+   ],
+   "min": [
+    -0.892,
+    0,
+    -0.689
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-o",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-o.glb",
+   "size": [
+    1.27,
+    1.138,
+    1.028
+   ],
+   "min": [
+    -0.635,
+    0,
+    -0.514
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-p",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-p.glb",
+   "size": [
+    1.24,
+    0.918,
+    0.99
+   ],
+   "min": [
+    -0.62,
+    0,
+    -0.495
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-q",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-q.glb",
+   "size": [
+    1.24,
+    0.918,
+    0.886
+   ],
+   "min": [
+    -0.62,
+    0,
+    -0.422
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-r",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-r.glb",
+   "size": [
+    1.028,
+    1.141,
+    1.02
+   ],
+   "min": [
+    -0.514,
+    0,
+    -0.51
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-s",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-s.glb",
+   "size": [
+    1.406,
+    1.138,
+    1.086
+   ],
+   "min": [
+    -0.703,
+    0,
+    -0.543
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-t",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-t.glb",
+   "size": [
+    1.314,
+    1.156,
+    1.406
+   ],
+   "min": [
+    -0.664,
+    0,
+    -0.703
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "suburban/building-type-u",
+   "kit": "suburban",
+   "file": "assets/models/suburban/building-type-u.glb",
+   "size": [
+    1.428,
+    1.138,
+    1.087
+   ],
+   "min": [
+    -0.714,
+    0,
+    -0.543
+   ],
+   "kinds": [
+    "house"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "industrial/building-a",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-a.glb",
+   "size": [
+    2.084,
+    1.47,
+    1.242
+   ],
+   "min": [
+    -1.041,
+    0,
+    -0.621
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "industrial/building-b",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-b.glb",
+   "size": [
+    2.084,
+    1.47,
+    1.262
+   ],
+   "min": [
+    -1.041,
+    0,
+    -0.639
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "industrial/building-c",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-c.glb",
+   "size": [
+    1.876,
+    1.25,
+    2.108
+   ],
+   "min": [
+    -0.842,
+    0,
+    -0.911
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "industrial/building-d",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-d.glb",
+   "size": [
+    0.884,
+    1.415,
+    1.42
+   ],
+   "min": [
+    -0.442,
+    0,
+    -0.8
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "industrial/building-e",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-e.glb",
+   "size": [
+    1.684,
+    1.65,
+    1.29
+   ],
+   "min": [
+    -0.842,
+    0,
+    -0.396
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 3
+  },
+  {
+   "id": "industrial/building-f",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-f.glb",
+   "size": [
+    1.79,
+    1.925,
+    1.28
+   ],
+   "min": [
+    -1.348,
+    0,
+    -0.386
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 3
+  },
+  {
+   "id": "industrial/building-g",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-g.glb",
+   "size": [
+    1.678,
+    1.28,
+    1.284
+   ],
+   "min": [
+    -0.839,
+    0,
+    -0.642
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "industrial/building-h",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-h.glb",
+   "size": [
+    1.322,
+    0.734,
+    1.31
+   ],
+   "min": [
+    -1.242,
+    0,
+    -0.376
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "industrial/building-i",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-i.glb",
+   "size": [
+    1.028,
+    0.734,
+    1.3
+   ],
+   "min": [
+    -0.948,
+    0,
+    -0.376
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "industrial/building-j",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-j.glb",
+   "size": [
+    1.027,
+    0.861,
+    1.3
+   ],
+   "min": [
+    -0.948,
+    0,
+    -0.376
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "industrial/building-k",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-k.glb",
+   "size": [
+    1.303,
+    0.773,
+    0.914
+   ],
+   "min": [
+    -0.651,
+    0,
+    -0.464
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "industrial/building-l",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-l.glb",
+   "size": [
+    2.084,
+    1.925,
+    1.87
+   ],
+   "min": [
+    -1.464,
+    0,
+    -0.711
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 3
+  },
+  {
+   "id": "industrial/building-m",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-m.glb",
+   "size": [
+    1.316,
+    1.519,
+    1.7
+   ],
+   "min": [
+    -0.658,
+    0,
+    -0.85
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 3
+  },
+  {
+   "id": "industrial/building-n",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-n.glb",
+   "size": [
+    0.977,
+    1.905,
+    1.42
+   ],
+   "min": [
+    -0.94,
+    0,
+    -0.15
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 3
+  },
+  {
+   "id": "industrial/building-o",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-o.glb",
+   "size": [
+    0.884,
+    0.918,
+    1.24
+   ],
+   "min": [
+    -0.884,
+    0,
+    0
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "industrial/building-p",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-p.glb",
+   "size": [
+    1.684,
+    0.715,
+    0.992
+   ],
+   "min": [
+    -0.842,
+    0,
+    -0.496
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "industrial/building-q",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-q.glb",
+   "size": [
+    2.14,
+    0.88,
+    1.77
+   ],
+   "min": [
+    -1.298,
+    0,
+    -0.874
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "industrial/building-r",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-r.glb",
+   "size": [
+    2.484,
+    1.393,
+    1.272
+   ],
+   "min": [
+    -1.242,
+    0,
+    -0.636
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "industrial/building-s",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-s.glb",
+   "size": [
+    2.12,
+    0.837,
+    0.916
+   ],
+   "min": [
+    -1.07,
+    0,
+    -0.458
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "industrial/building-t",
+   "kit": "industrial",
+   "file": "assets/models/industrial/building-t.glb",
+   "size": [
+    1.722,
+    1.015,
+    1.39
+   ],
+   "min": [
+    -0.861,
+    0,
+    -0.695
+   ],
+   "kinds": [
+    "industrial"
+   ],
+   "floors": 2
+  },
+  {
+   "id": "roads/light-curved",
+   "kit": "roads",
+   "file": "assets/models/roads/light-curved.glb",
+   "size": [
+    0.05,
+    0.675,
+    0.225
+   ],
+   "min": [
+    -0.025,
+    0,
+    -0.2
+   ],
+   "kinds": [
+    "lamp"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "roads/light-square",
+   "kit": "roads",
+   "file": "assets/models/roads/light-square.glb",
+   "size": [
+    0.05,
+    0.6,
+    0.238
+   ],
+   "min": [
+    -0.025,
+    0,
+    -0.213
+   ],
+   "kinds": [
+    "lamp"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/flower_purpleA",
+   "kit": "nature",
+   "file": "assets/models/nature/flower_purpleA.glb",
+   "size": [
+    0.159,
+    0.242,
+    0.181
+   ],
+   "min": [
+    -0.105,
+    -0.1,
+    -0.091
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/flower_redA",
+   "kit": "nature",
+   "file": "assets/models/nature/flower_redA.glb",
+   "size": [
+    0.159,
+    0.292,
+    0.181
+   ],
+   "min": [
+    -0.105,
+    -0.1,
+    -0.091
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/flower_yellowA",
+   "kit": "nature",
+   "file": "assets/models/nature/flower_yellowA.glb",
+   "size": [
+    0.159,
+    0.193,
+    0.181
+   ],
+   "min": [
+    -0.105,
+    -0.1,
+    -0.091
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/plant_bush",
+   "kit": "nature",
+   "file": "assets/models/nature/plant_bush.glb",
+   "size": [
+    0.396,
+    0.244,
+    0.396
+   ],
+   "min": [
+    -0.198,
+    -0.05,
+    -0.198
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/plant_bushLarge",
+   "kit": "nature",
+   "file": "assets/models/nature/plant_bushLarge.glb",
+   "size": [
+    0.374,
+    0.243,
+    0.336
+   ],
+   "min": [
+    -0.187,
+    -0.05,
+    -0.168
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/tree_cone",
+   "kit": "nature",
+   "file": "assets/models/nature/tree_cone.glb",
+   "size": [
+    0.53,
+    1.43,
+    0.53
+   ],
+   "min": [
+    -0.265,
+    -0.1,
+    -0.265
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/tree_default",
+   "kit": "nature",
+   "file": "assets/models/nature/tree_default.glb",
+   "size": [
+    0.755,
+    1.708,
+    0.654
+   ],
+   "min": [
+    -0.378,
+    -0.1,
+    -0.327
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/tree_detailed",
+   "kit": "nature",
+   "file": "assets/models/nature/tree_detailed.glb",
+   "size": [
+    0.847,
+    1.332,
+    0.762
+   ],
+   "min": [
+    -0.432,
+    -0.15,
+    -0.372
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/tree_fat",
+   "kit": "nature",
+   "file": "assets/models/nature/tree_fat.glb",
+   "size": [
+    0.755,
+    1.15,
+    0.654
+   ],
+   "min": [
+    -0.378,
+    -0.1,
+    -0.327
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/tree_oak",
+   "kit": "nature",
+   "file": "assets/models/nature/tree_oak.glb",
+   "size": [
+    0.641,
+    1.226,
+    0.74
+   ],
+   "min": [
+    -0.32,
+    -0.1,
+    -0.37
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/tree_palmBend",
+   "kit": "nature",
+   "file": "assets/models/nature/tree_palmBend.glb",
+   "size": [
+    0.935,
+    1.38,
+    1.013
+   ],
+   "min": [
+    -0.468,
+    -0.1,
+    -0.506
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/tree_palmTall",
+   "kit": "nature",
+   "file": "assets/models/nature/tree_palmTall.glb",
+   "size": [
+    1.034,
+    1.356,
+    1.034
+   ],
+   "min": [
+    -0.517,
+    -0.1,
+    -0.515
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "nature/tree_small",
+   "kit": "nature",
+   "file": "assets/models/nature/tree_small.glb",
+   "size": [
+    0.355,
+    1.11,
+    0.409
+   ],
+   "min": [
+    -0.177,
+    -0.1,
+    -0.205
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "cars/delivery",
+   "kit": "cars",
+   "file": "assets/models/cars/delivery.glb",
+   "size": [
+    1.5,
+    1.65,
+    3.25
+   ],
+   "min": [
+    -0.75,
+    0,
+    -1.65
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "cars/hatchback-sports",
+   "kit": "cars",
+   "file": "assets/models/cars/hatchback-sports.glb",
+   "size": [
+    1.3,
+    1.1,
+    2.85
+   ],
+   "min": [
+    -0.65,
+    0,
+    -1.45
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "cars/sedan",
+   "kit": "cars",
+   "file": "assets/models/cars/sedan.glb",
+   "size": [
+    1.5,
+    1.3,
+    2.55
+   ],
+   "min": [
+    -0.75,
+    0,
+    -1.3
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "cars/suv",
+   "kit": "cars",
+   "file": "assets/models/cars/suv.glb",
+   "size": [
+    1.5,
+    1.3,
+    2.7
+   ],
+   "min": [
+    -0.75,
+    0,
+    -1.35
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "cars/taxi",
+   "kit": "cars",
+   "file": "assets/models/cars/taxi.glb",
+   "size": [
+    1.5,
+    1.5,
+    2.75
+   ],
+   "min": [
+    -0.75,
+    0,
+    -1.4
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "cars/van",
+   "kit": "cars",
+   "file": "assets/models/cars/van.glb",
+   "size": [
+    1.5,
+    1.35,
+    2.75
+   ],
+   "min": [
+    -0.75,
+    0,
+    -1.4
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "holiday/bench-short",
+   "kit": "holiday",
+   "file": "assets/models/holiday/bench-short.glb",
+   "size": [
+    0.621,
+    0.731,
+    0.632
+   ],
+   "min": [
+    -0.311,
+    0,
+    -0.316
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "holiday/bench",
+   "kit": "holiday",
+   "file": "assets/models/holiday/bench.glb",
+   "size": [
+    1.121,
+    0.731,
+    0.632
+   ],
+   "min": [
+    -0.561,
+    0,
+    -0.316
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "holiday/lantern-hanging",
+   "kit": "holiday",
+   "file": "assets/models/holiday/lantern-hanging.glb",
+   "size": [
+    0.425,
+    0.667,
+    0.416
+   ],
+   "min": [
+    -0.213,
+    -0.567,
+    0
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "holiday/lantern",
+   "kit": "holiday",
+   "file": "assets/models/holiday/lantern.glb",
+   "size": [
+    0.525,
+    1.737,
+    0.455
+   ],
+   "min": [
+    -0.263,
+    0,
+    -0.227
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "holiday/lights-colored",
+   "kit": "holiday",
+   "file": "assets/models/holiday/lights-colored.glb",
+   "size": [
+    1.01,
+    0.316,
+    0.064
+   ],
+   "min": [
+    -0.505,
+    0,
+    -0.032
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "holiday/present-a-cube",
+   "kit": "holiday",
+   "file": "assets/models/holiday/present-a-cube.glb",
+   "size": [
+    0.45,
+    0.571,
+    0.45
+   ],
+   "min": [
+    -0.225,
+    0,
+    -0.225
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "holiday/present-a-rectangle",
+   "kit": "holiday",
+   "file": "assets/models/holiday/present-a-rectangle.glb",
+   "size": [
+    0.65,
+    0.421,
+    0.45
+   ],
+   "min": [
+    -0.325,
+    0,
+    -0.225
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "holiday/present-b-round",
+   "kit": "holiday",
+   "file": "assets/models/holiday/present-b-round.glb",
+   "size": [
+    0.549,
+    0.471,
+    0.549
+   ],
+   "min": [
+    -0.274,
+    0,
+    -0.274
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "holiday/tree-decorated",
+   "kit": "holiday",
+   "file": "assets/models/holiday/tree-decorated.glb",
+   "size": [
+    1.19,
+    2.29,
+    1.19
+   ],
+   "min": [
+    -0.595,
+    0,
+    -0.595
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/apple",
+   "kit": "food",
+   "file": "assets/models/food/apple.glb",
+   "size": [
+    0.196,
+    0.191,
+    0.196
+   ],
+   "min": [
+    -0.098,
+    0,
+    -0.098
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/banana",
+   "kit": "food",
+   "file": "assets/models/food/banana.glb",
+   "size": [
+    0.138,
+    0.196,
+    0.63
+   ],
+   "min": [
+    -0.069,
+    0,
+    -0.315
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/bowl-soup",
+   "kit": "food",
+   "file": "assets/models/food/bowl-soup.glb",
+   "size": [
+    0.502,
+    0.214,
+    0.58
+   ],
+   "min": [
+    -0.251,
+    0,
+    -0.29
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/bread",
+   "kit": "food",
+   "file": "assets/models/food/bread.glb",
+   "size": [
+    0.442,
+    0.04,
+    0.366
+   ],
+   "min": [
+    -0.221,
+    0,
+    -0.183
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/cake",
+   "kit": "food",
+   "file": "assets/models/food/cake.glb",
+   "size": [
+    0.639,
+    0.273,
+    0.639
+   ],
+   "min": [
+    -0.32,
+    0,
+    -0.32
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/carrot",
+   "kit": "food",
+   "file": "assets/models/food/carrot.glb",
+   "size": [
+    0.343,
+    0.716,
+    0.343
+   ],
+   "min": [
+    -0.172,
+    0,
+    -0.172
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/coconut",
+   "kit": "food",
+   "file": "assets/models/food/coconut.glb",
+   "size": [
+    0.248,
+    0.248,
+    0.248
+   ],
+   "min": [
+    -0.124,
+    0,
+    -0.124
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/corn",
+   "kit": "food",
+   "file": "assets/models/food/corn.glb",
+   "size": [
+    0.343,
+    0.316,
+    0.3
+   ],
+   "min": [
+    -0.178,
+    0,
+    -0.156
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/cup-tea",
+   "kit": "food",
+   "file": "assets/models/food/cup-tea.glb",
+   "size": [
+    0.237,
+    0.2,
+    0.292
+   ],
+   "min": [
+    -0.115,
+    0,
+    -0.177
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/cupcake",
+   "kit": "food",
+   "file": "assets/models/food/cupcake.glb",
+   "size": [
+    0.355,
+    0.424,
+    0.308
+   ],
+   "min": [
+    -0.178,
+    0,
+    -0.154
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/donut-sprinkles",
+   "kit": "food",
+   "file": "assets/models/food/donut-sprinkles.glb",
+   "size": [
+    0.245,
+    0.095,
+    0.283
+   ],
+   "min": [
+    -0.123,
+    0,
+    -0.141
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/frying-pan",
+   "kit": "food",
+   "file": "assets/models/food/frying-pan.glb",
+   "size": [
+    0.657,
+    0.121,
+    1.022
+   ],
+   "min": [
+    -0.329,
+    0,
+    -0.709
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/ice-cream",
+   "kit": "food",
+   "file": "assets/models/food/ice-cream.glb",
+   "size": [
+    0.235,
+    0.463,
+    0.272
+   ],
+   "min": [
+    -0.118,
+    0,
+    -0.136
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/lollypop",
+   "kit": "food",
+   "file": "assets/models/food/lollypop.glb",
+   "size": [
+    0.039,
+    0.38,
+    0.188
+   ],
+   "min": [
+    -0.019,
+    0,
+    -0.094
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/orange",
+   "kit": "food",
+   "file": "assets/models/food/orange.glb",
+   "size": [
+    0.17,
+    0.167,
+    0.17
+   ],
+   "min": [
+    -0.085,
+    0,
+    -0.085
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/pineapple",
+   "kit": "food",
+   "file": "assets/models/food/pineapple.glb",
+   "size": [
+    0.241,
+    0.472,
+    0.245
+   ],
+   "min": [
+    -0.121,
+    0,
+    -0.122
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/plate-dinner",
+   "kit": "food",
+   "file": "assets/models/food/plate-dinner.glb",
+   "size": [
+    0.892,
+    0.221,
+    0.892
+   ],
+   "min": [
+    -0.446,
+    0,
+    -0.446
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/pot-stew",
+   "kit": "food",
+   "file": "assets/models/food/pot-stew.glb",
+   "size": [
+    0.657,
+    0.361,
+    0.822
+   ],
+   "min": [
+    -0.329,
+    0,
+    -0.411
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/pumpkin",
+   "kit": "food",
+   "file": "assets/models/food/pumpkin.glb",
+   "size": [
+    0.419,
+    0.229,
+    0.419
+   ],
+   "min": [
+    -0.209,
+    0,
+    -0.209
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "food/watermelon",
+   "kit": "food",
+   "file": "assets/models/food/watermelon.glb",
+   "size": [
+    0.455,
+    0.476,
+    0.455
+   ],
+   "min": [
+    -0.228,
+    0,
+    -0.228
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  }
+ ],
+ "characters": [
+  {
+   "id": "character-female-a",
+   "file": "assets/models/characters/character-female-a.glb",
+   "gender": "female"
+  },
+  {
+   "id": "character-female-b",
+   "file": "assets/models/characters/character-female-b.glb",
+   "gender": "female"
+  },
+  {
+   "id": "character-female-c",
+   "file": "assets/models/characters/character-female-c.glb",
+   "gender": "female"
+  },
+  {
+   "id": "character-female-d",
+   "file": "assets/models/characters/character-female-d.glb",
+   "gender": "female"
+  },
+  {
+   "id": "character-female-e",
+   "file": "assets/models/characters/character-female-e.glb",
+   "gender": "female"
+  },
+  {
+   "id": "character-female-f",
+   "file": "assets/models/characters/character-female-f.glb",
+   "gender": "female"
+  },
+  {
+   "id": "character-male-a",
+   "file": "assets/models/characters/character-male-a.glb",
+   "gender": "male"
+  },
+  {
+   "id": "character-male-b",
+   "file": "assets/models/characters/character-male-b.glb",
+   "gender": "male"
+  },
+  {
+   "id": "character-male-c",
+   "file": "assets/models/characters/character-male-c.glb",
+   "gender": "male"
+  },
+  {
+   "id": "character-male-d",
+   "file": "assets/models/characters/character-male-d.glb",
+   "gender": "male"
+  },
+  {
+   "id": "character-male-e",
+   "file": "assets/models/characters/character-male-e.glb",
+   "gender": "male"
+  },
+  {
+   "id": "character-male-f",
+   "file": "assets/models/characters/character-male-f.glb",
+   "gender": "male"
+  },
+  {
+   "id": "character-male-g",
+   "file": "assets/models/characters/character-male-g.glb",
+   "gender": "male"
+  },
+  {
+   "id": "character-worker",
+   "file": "assets/models/characters/character-worker.glb",
+   "gender": "male"
+  }
+ ]
+}

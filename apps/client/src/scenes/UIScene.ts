@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { formatClock, ITEM_IDS, TIME_OF_DAY_LABELS, type ItemId } from '@lifesim/shared';
-import { AssetKeys, ITEM_FRAME } from '../config/assets';
+import { AssetKeys, ITEM_FRAME, playerTexture } from '../config/assets';
 import { SceneKeys } from '../config/constants';
 import type { ConnectionStatus, GameEventMap, GameServices } from '../core/services';
 import { DialogBox } from '../ui/DialogBox';
@@ -9,7 +9,12 @@ import { COLORS, headingStyle, labelStyle, UI_DEPTH, UiKeys, uiTextStyle } from 
 import type { VoiceState } from '../net/VoiceChat';
 import { ChatPanel } from '../ui/dom/ChatPanel';
 import { Button, KeyCap, panel, RoundButton } from '../ui/widgets';
+import { TouchControls } from '../ui/TouchControls';
+import { NO_MOVE } from '../ui/touchInput';
 import { WorldMapOverlay } from '../ui/WorldMapOverlay';
+
+/** Phones and tablets: a coarse primary pointer (others get the controls on first touch). */
+const prefersTouch = (): boolean => window.matchMedia('(pointer: coarse)').matches;
 
 const TOAST_VISIBLE_MS = 1600;
 const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, { text: string; color: string }>> = {
@@ -22,12 +27,14 @@ const HEADER = 36;
 const CONTROLS: readonly [string, string][] = [
   ['WASD', 'Move'],
   ['E', 'Use'],
+  ['F', 'Throw'],
+  ['Z/C', 'Turn'],
   ['Enter', 'Chat'],
   ['V', 'Voice'],
   ['T', 'Map'],
-  ['+/−', 'Zoom'],
   ['N', 'Time'],
   ['X', 'Xmas'],
+  ['B', '2D/3D'],
   ['M', 'Areas'],
 ];
 const VOICE_LABELS: Readonly<
@@ -69,6 +76,7 @@ export class UIScene extends Phaser.Scene {
   private xmasButton!: Button;
   private voiceButton!: Button;
   private chat: ChatPanel | undefined;
+  private touch: TouchControls | undefined;
 
   // Bottom: prompt, controls, attribution, toast
   private promptBg!: Phaser.GameObjects.NineSlice;
@@ -91,6 +99,44 @@ export class UIScene extends Phaser.Scene {
     this.createPlayerCard();
     this.createMapCard();
     this.createBottomBar();
+    this.touch = new TouchControls(
+      this,
+      (move) => {
+        bus.emit('touch-move', move);
+      },
+      (action) => {
+        bus.emit('touch-action', { action });
+      },
+    );
+    this.touch.setVisible(prefersTouch());
+    // Touch laptops and phones that don't report a coarse pointer: show on the first touch.
+    const onFirstTouch = (pointer: Phaser.Input.Pointer) => {
+      if (!pointer.wasTouch || this.touch?.visible) return;
+      this.touch?.setVisible(true);
+      this.layout();
+    };
+    this.input.on(Phaser.Input.Events.POINTER_DOWN, onFirstTouch);
+
+    // Dragging the world (not a button or the joystick) turns and tilts the 3D camera.
+    let drag: { id: number; x: number; y: number } | null = null;
+    const onDragStart = (pointer: Phaser.Input.Pointer) => {
+      if (this.worldMap.isOpen || this.touch?.owns(pointer)) return;
+      if (this.input.hitTestPointer(pointer).length > 0) return;
+      drag = { id: pointer.id, x: pointer.x, y: pointer.y };
+    };
+    const onDragMove = (pointer: Phaser.Input.Pointer) => {
+      if (!drag || pointer.id !== drag.id || !pointer.isDown) return;
+      bus.emit('camera-drag', { dx: pointer.x - drag.x, dy: pointer.y - drag.y });
+      drag.x = pointer.x;
+      drag.y = pointer.y;
+    };
+    const onDragEnd = (pointer: Phaser.Input.Pointer) => {
+      if (drag?.id === pointer.id) drag = null;
+    };
+    this.input.on(Phaser.Input.Events.POINTER_DOWN, onDragStart);
+    this.input.on(Phaser.Input.Events.POINTER_MOVE, onDragMove);
+    this.input.on(Phaser.Input.Events.POINTER_UP, onDragEnd);
+    this.input.on(Phaser.Input.Events.POINTER_UP_OUTSIDE, onDragEnd);
     this.chat = new ChatPanel(this.game, {
       send: (text) => {
         bus.emit('chat-send-requested', { text });
@@ -182,9 +228,10 @@ export class UIScene extends Phaser.Scene {
           .setVisible(state !== 'unavailable');
         this.layout();
       }),
-      bus.on('player-status', ({ name, connection }) => {
+      bus.on('player-status', ({ name, gender, connection }) => {
         const { text, color } = CONNECTION_LABELS[connection];
         this.playerName.setText(name);
+        this.avatar.setTexture(playerTexture(gender), 0);
         this.statusText.setText(text).setColor(color);
         this.layout();
       }),
@@ -194,9 +241,17 @@ export class UIScene extends Phaser.Scene {
     this.scale.on(Phaser.Scale.Events.RESIZE, this.layout);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.scale.off(Phaser.Scale.Events.RESIZE, this.layout);
+      this.input.off(Phaser.Input.Events.POINTER_DOWN, onFirstTouch);
+      this.input.off(Phaser.Input.Events.POINTER_DOWN, onDragStart);
+      this.input.off(Phaser.Input.Events.POINTER_MOVE, onDragMove);
+      this.input.off(Phaser.Input.Events.POINTER_UP, onDragEnd);
+      this.input.off(Phaser.Input.Events.POINTER_UP_OUTSIDE, onDragEnd);
       for (const off of unsubscribe) off();
       this.chat?.destroy();
       this.chat = undefined;
+      this.touch?.destroy();
+      this.touch = undefined;
+      bus.emit('touch-move', NO_MOVE);
     });
     bus.emit('ui-ready', null);
   }
@@ -355,8 +410,9 @@ export class UIScene extends Phaser.Scene {
     const nameRight = this.statusText.x + this.statusText.width + 14;
     this.card.setSize(Math.max(200, ix - MARGIN, nameRight - MARGIN), 72);
 
-    // Minimap card (top-right)
-    const cardW = Phaser.Math.Clamp(Math.round(width * 0.22), 180, 260) + 16;
+    // Minimap card (top-right); narrower on phones so it clears the player card.
+    const minMap = width < 560 ? 112 : 180;
+    const cardW = Phaser.Math.Clamp(Math.round(width * 0.22), minMap, 260) + 16;
     const cardX = width - MARGIN - cardW;
     const used = this.minimap.layout(
       cardX + 8,
@@ -400,7 +456,10 @@ export class UIScene extends Phaser.Scene {
     }
     const barW = cx - MARGIN - 4;
     this.controlsBg.setPosition(MARGIN, barY).setSize(barW, 44);
+    // Keyboard hints are useless on a touch screen; the on-screen controls take their place.
+    const touch = this.touch?.visible ?? false;
     const roomForBar =
+      !touch &&
       width - (this.attribution.visible ? this.attribution.width + 24 : 0) > barW + MARGIN * 2;
     this.controlsBg.setVisible(roomForBar);
     for (const { key, label } of this.controls) {
@@ -408,7 +467,10 @@ export class UIScene extends Phaser.Scene {
       label.setVisible(roomForBar);
     }
 
-    this.attribution.setPosition(width - MARGIN, height - MARGIN);
+    // The attribution moves above the touch controls so the buttons stay reachable.
+    const bottom = touch && this.touch ? height - this.touch.height : height - MARGIN;
+    this.attribution.setPosition(width - MARGIN, bottom);
+    this.touch?.layout(width, height);
     this.toastBg.setY(MARGIN + 4);
     this.layoutPrompt();
     this.layoutToast();
@@ -430,7 +492,8 @@ export class UIScene extends Phaser.Scene {
     const visible = this.promptText.text.length > 0 && !this.dialog.isOpen;
     const w = 12 + this.promptKey.width + 10 + this.promptText.width + 18;
     const x = Math.round((this.scale.width - w) / 2);
-    const y = this.scale.height - MARGIN - 44 - 12 - 48;
+    const above = this.touch?.visible ? this.touch.height + 24 : MARGIN + 44 + 12;
+    const y = this.scale.height - above - 48;
     this.promptBg.setPosition(x, y).setSize(w, 48).setVisible(visible);
     this.promptKey.setPosition(x + 12, y + 8).setVisible(visible);
     this.promptText.setPosition(x + 12 + this.promptKey.width + 10, y + 21).setVisible(visible);

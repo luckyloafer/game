@@ -204,10 +204,13 @@ describe('protocol', () => {
     expect(normalizePlayerName('Admin\u202e')).toBeNull();
     expect(normalizePlayerName('x'.repeat(17))).toBeNull();
     expect(joinOptionsSchema.safeParse({ areaId: '../etc', name: 'Ravi' }).success).toBe(false);
-    expect(joinOptionsSchema.parse({ areaId: 'maple-town', name: ' Ravi ', admin: true })).toEqual({
+    const join = { areaId: 'maple-town', name: ' Ravi ', gender: 'male', admin: true };
+    expect(joinOptionsSchema.parse(join)).toEqual({
       areaId: 'maple-town',
       name: 'Ravi',
+      gender: 'male',
     });
+    expect(joinOptionsSchema.safeParse({ ...join, gender: undefined }).success).toBe(false);
   });
 
   it('packs keys and bounds input batches', () => {

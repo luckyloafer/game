@@ -10,6 +10,7 @@ import {
   NET,
   SERVER_MESSAGES,
   type AreaStateView,
+  type PlayerGender,
   type WelcomeMessage,
 } from '@lifesim/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -56,8 +57,8 @@ afterAll(async () => {
   await colyseus.shutdown();
 });
 
-const join = async (name: string, areaId = 'maple-town') => {
-  const room = await colyseus.sdk.joinOrCreate<AreaStateView>(AREA_ROOM, { areaId, name });
+const join = async (name: string, areaId = 'maple-town', gender: PlayerGender = 'female') => {
+  const room = await colyseus.sdk.joinOrCreate<AreaStateView>(AREA_ROOM, { areaId, name, gender });
   const welcome = room.waitForMessage(SERVER_MESSAGES.WELCOME) as Promise<WelcomeMessage>;
   return { room, welcome: await welcome };
 };
@@ -96,12 +97,12 @@ describe('area room', () => {
 
   it('lets players see each other in the same area', async () => {
     const a = await join('Asha');
-    const b = await join('Ben');
+    const b = await join('Ben', 'maple-town', 'male');
     expect(b.room.roomId).toBe(a.room.roomId);
     await a.room.waitForNextPatch();
-    const names: string[] = [];
-    a.room.state.players.forEach((p) => names.push(p.name));
-    expect(names.sort()).toEqual(['Asha', 'Ben']);
+    const players: string[] = [];
+    a.room.state.players.forEach((p) => players.push(`${p.name}:${p.gender}`));
+    expect(players.sort()).toEqual(['Asha:female', 'Ben:male']);
     await b.room.leave();
     for (let i = 0; i < 10 && a.room.state.players.size > 1; i++) await a.room.waitForNextPatch();
     expect(a.room.state.players.size).toBe(1);
@@ -236,13 +237,16 @@ describe('proximity chat and voice', () => {
 });
 
 describe('matchmaking security', () => {
-  it('refuses other websites, bad names, unknown areas and room creation', async () => {
-    const evil = await matchmake({ areaId: 'maple-town', name: 'Ravi' }, 'https://evil.example');
+  it('refuses other websites, bad names or genders, unknown areas and room creation', async () => {
+    const ravi = { areaId: 'maple-town', name: 'Ravi', gender: 'male' };
+    const evil = await matchmake(ravi, 'https://evil.example');
     expect(evil.status).toBe(403);
     expect(evil.headers.get('access-control-allow-origin')).toBeNull();
-    expect((await matchmake({ areaId: 'maple-town', name: '<script>' })).status).toBe(400);
-    expect((await matchmake({ areaId: '../secrets', name: 'Ravi' })).status).toBe(400);
-    expect((await matchmake({ areaId: 'atlantis', name: 'Ravi' })).status).toBe(404);
+    expect((await matchmake({ ...ravi, name: '<script>' })).status).toBe(400);
+    expect((await matchmake({ areaId: 'maple-town', name: 'Ravi' })).status).toBe(400);
+    expect((await matchmake({ ...ravi, gender: 'robot' })).status).toBe(400);
+    expect((await matchmake({ ...ravi, areaId: '../secrets' })).status).toBe(400);
+    expect((await matchmake({ ...ravi, areaId: 'atlantis' })).status).toBe(404);
     const create = await fetch(`${BASE}/matchmake/create/${AREA_ROOM}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

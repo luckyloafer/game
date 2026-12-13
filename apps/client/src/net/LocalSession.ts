@@ -15,6 +15,8 @@ import type {
 } from './WorldSession';
 
 const LOCAL_ID = 'local';
+/** The local player's id in apple events offline. */
+export const LOCAL_PLAYER_ID = LOCAL_ID;
 
 /**
  * Offline play (maps being made in the editor): the authoritative simulation runs in this
@@ -38,6 +40,10 @@ export class LocalSession implements WorldSession {
     return this.sim.christmas;
   }
 
+  get festival() {
+    return this.sim.festival;
+  }
+
   start(listener: SessionListener): void {
     this.listener = listener;
     listener.environment(this.sim.environment, null);
@@ -59,7 +65,7 @@ export class LocalSession implements WorldSession {
 
   self(): AuthoritativeSelf | undefined {
     const p = this.sim.player(LOCAL_ID);
-    return p ? { x: p.position.x, y: p.position.y, seq: p.seq } : undefined;
+    return p ? { x: p.position.x, y: p.position.y, seq: p.seq, reaction: p.reaction } : undefined;
   }
 
   isDoorOpen(id: number): boolean {
@@ -90,6 +96,10 @@ export class LocalSession implements WorldSession {
     this.deliver(this.sim.teleport(LOCAL_ID, { x, y }, performance.now()));
   }
 
+  throwApple(dx: number, dy: number, power: number): void {
+    this.deliver(this.sim.throwApple(LOCAL_ID, { x: dx, y: dy }, power, performance.now()));
+  }
+
   chat(): void {
     this.listener?.toast('Chat works when you are connected to the game server.');
   }
@@ -104,6 +114,10 @@ export class LocalSession implements WorldSession {
 
   update(deltaMs: number): void {
     this.sim.tick(deltaMs / 1000);
+    for (const event of this.sim.drainEvents()) {
+      // Offline the only player has the local id; online events name the session.
+      this.listener?.apple(event);
+    }
   }
 
   dispose(): void {

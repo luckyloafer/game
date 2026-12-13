@@ -5,6 +5,7 @@ import {
   tileCentre,
   type ChristmasPlan,
 } from '../festival/christmas';
+import { planFestival, type FestivalPlan } from '../festival/festival';
 import {
   WorldInteractions,
   type Body,
@@ -28,6 +29,18 @@ import { isNpcPresent } from '../npc/roles';
 import type { CollisionGrid } from '../world/CollisionGrid';
 import type { Environment } from '../world/environment';
 import { placeTitle } from '../world/places';
+import {
+  impactOf,
+  reactionFor,
+  THROW,
+  throwRange,
+  throwSpeed,
+  unit,
+  type Projectile,
+  type Reaction,
+  type ThrowEvent,
+  type ThrowTarget,
+} from './throwing';
 import {
   computeReachableTiles,
   hasLineOfSight,
@@ -78,6 +91,10 @@ export class WorldPlayer implements Body {
   budgetMs: number = NET.INITIAL_MOVE_BUDGET_MS;
   /** @internal */ budgetAt: number;
   /** @internal */ lastTeleportAt = -Infinity;
+  /** @internal */ lastThrowAt = -Infinity;
+  /** Hit by an apple: can't move until this simulation time (ms). */
+  stunnedUntil = 0;
+  reaction: Reaction | null = null;
 
   constructor(
     readonly id: string,
@@ -126,6 +143,7 @@ export class WorldSimulation {
   readonly interactions: WorldInteractions;
   readonly npcs: NpcSimulation;
   readonly christmas: ChristmasPlan;
+  readonly festival: FestivalPlan;
   /** Named places, for directions in dialogue (world px). */
   readonly places: readonly KnownPlace[];
   private readonly reachable: Uint8Array;
@@ -135,6 +153,11 @@ export class WorldSimulation {
   private readonly objects = new Map<number, Interactable>();
   private env: Environment;
   private decorOn = false;
+  /** Simulation time (ms), advanced by tick. */
+  private clockMs = 0;
+  private projectiles: Projectile[] = [];
+  private nextProjectileId = 1;
+  private events: ThrowEvent[] = [];
 
   constructor(
     readonly content: WorldContent,
@@ -152,6 +175,27 @@ export class WorldSimulation {
         : [],
     );
     this.christmas = planChristmas(christmasInputFor(map, roads, this.grid));
+    const festivalInput = christmasInputFor(map, roads, this.grid);
+    const reserved = new Set<number>([
+      ...this.christmas.blocked.map((t) => t.y * map.widthTiles + t.x),
+      ...this.christmas.gifts.map((t) => t.y * map.widthTiles + t.x),
+      ...this.christmas.npcs.map((n) => n.tileY * map.widthTiles + n.tileX),
+      ...(this.christmas.cakeStall
+        ? [this.christmas.cakeStall.y * map.widthTiles + this.christmas.cakeStall.x]
+        : []),
+    ]);
+    this.festival = planFestival(
+      {
+        ...festivalInput,
+        firstNpcId:
+          Math.max(festivalInput.firstNpcId - 1, ...this.christmas.npcs.map((n) => n.id)) + 1,
+      },
+      roads,
+      this.grid.tileSize,
+      reserved,
+    );
+    // The festival is always on: its stalls block their tiles for good.
+    for (const t of this.festival.blocked) this.grid.setDynamicBlocked(t.x, t.y, true);
 
     const { widthTiles: w, heightTiles: h } = map;
     const doors = new Set(
@@ -167,7 +211,7 @@ export class WorldSimulation {
         },
         isDoor: (x, y) => doors.has(y * w + x),
       },
-      [...map.npcs, ...this.christmas.npcs],
+      [...map.npcs, ...this.christmas.npcs, ...this.festival.npcs],
       seed,
     );
     this.env = environment;
@@ -231,6 +275,12 @@ export class WorldSimulation {
     for (const frame of frames) {
       if (frame.seq <= p.seq) continue;
       p.seq = frame.seq;
+      // Knocked about by an apple: frames still count (so prediction stays in step) but nobody moves.
+      if (this.clockMs < p.stunnedUntil) {
+        p.moving = false;
+        continue;
+      }
+      if (p.reaction !== null) p.reaction = null;
       const direction = inputToDirection(decodeKeys(frame.keys));
       p.moving = direction.x !== 0 || direction.y !== 0;
       p.facing = facingFromVector(direction, p.facing);
@@ -315,8 +365,57 @@ export class WorldSimulation {
     return { events: [{ type: 'toast', text: 'Teleported' }] };
   }
 
+  /**
+   * Throws an apple (apples are unlimited) along `direction` with power 0..1. Rate-limited per
+   * player; the apple then flies with every tick until it hits someone, a wall, or the ground.
+   */
+  throwApple(id: string, direction: Vec2, power: number, nowMs: number): ActionResult {
+    const p = this.players.get(id);
+    if (!p || p.talkingTo !== null || this.clockMs < p.stunnedUntil) return NOTHING;
+    if (nowMs - p.lastThrowAt < THROW.COOLDOWN_MS) return NOTHING;
+    if (this.projectiles.length >= THROW.MAX_IN_FLIGHT) return NOTHING;
+    const dir = unit(direction.x, direction.y);
+    if (!dir || !Number.isFinite(power)) return NOTHING;
+    p.lastThrowAt = nowMs;
+    const strength = Math.min(1, Math.max(0, power));
+    const projectile: Projectile = {
+      id: this.nextProjectileId++,
+      by: id,
+      power: strength,
+      dx: dir.x,
+      dy: dir.y,
+      speed: throwSpeed(strength),
+      range: throwRange(strength),
+      position: { x: p.position.x + dir.x * 8, y: p.position.y - THROW.BODY_OFFSET + dir.y * 8 },
+      travelled: 0,
+    };
+    p.facing = facingFromVector(dir, p.facing);
+    this.projectiles.push(projectile);
+    this.events.push({
+      type: 'thrown',
+      id: projectile.id,
+      by: id,
+      x: projectile.position.x,
+      y: projectile.position.y,
+      dx: dir.x,
+      dy: dir.y,
+      speed: projectile.speed,
+      range: projectile.range,
+    });
+    return NOTHING;
+  }
+
+  /** Apple events since the last call (everyone in the area should see them). */
+  drainEvents(): ThrowEvent[] {
+    const out = this.events;
+    this.events = [];
+    return out;
+  }
+
   /** Advances daily life around the players. */
   tick(deltaSeconds: number): void {
+    this.clockMs += Math.max(0, deltaSeconds) * 1000;
+    this.stepProjectiles(Math.min(Math.max(deltaSeconds, 0), 0.25));
     for (const p of this.players.values()) {
       if (p.talkingTo === null) continue;
       const agent = this.npcs.get(p.talkingTo);
@@ -341,6 +440,98 @@ export class WorldSimulation {
     for (const p of this.players.values()) {
       if (p.talkingTo !== null && !this.npcs.get(p.talkingTo)?.present) this.endTalk(p.id);
     }
+  }
+
+  private stepProjectiles(dt: number): void {
+    if (this.projectiles.length === 0) return;
+    const flying: Projectile[] = [];
+    for (const a of this.projectiles) {
+      let distanceLeft = Math.min(a.speed * dt, a.range - a.travelled);
+      let done = false;
+      while (distanceLeft > 0 && !done) {
+        const step = Math.min(THROW.STEP_PX, distanceLeft);
+        distanceLeft -= step;
+        a.travelled += step;
+        a.position = { x: a.position.x + a.dx * step, y: a.position.y + a.dy * step };
+        done = this.hitSomeone(a) || this.hitWall(a);
+      }
+      if (done) continue;
+      if (a.travelled >= a.range - 1e-6) {
+        this.events.push({
+          type: 'landed',
+          id: a.id,
+          x: a.position.x,
+          y: a.position.y + THROW.BODY_OFFSET,
+        });
+        continue;
+      }
+      flying.push(a);
+    }
+    this.projectiles = flying;
+  }
+
+  private hitWall(a: Projectile): boolean {
+    const t = tileOf({ x: a.position.x, y: a.position.y + THROW.BODY_OFFSET });
+    if (!this.grid.isBlockedTile(t.x, t.y)) return false;
+    this.events.push({
+      type: 'landed',
+      id: a.id,
+      x: a.position.x,
+      y: a.position.y + THROW.BODY_OFFSET,
+    });
+    return true;
+  }
+
+  private hitSomeone(a: Projectile): boolean {
+    const r2 = THROW.HIT_RADIUS * THROW.HIT_RADIUS;
+    const near = (pos: Vec2) => {
+      const dx = pos.x - a.position.x;
+      const dy = pos.y - THROW.BODY_OFFSET - a.position.y;
+      return dx * dx + dy * dy <= r2;
+    };
+    const impact = impactOf(a.power, a.travelled, a.range);
+    const reaction = reactionFor(impact);
+    const dir = { x: a.dx, y: a.dy };
+    for (const p of this.players.values()) {
+      if (p.id === a.by || !near(p.position)) continue;
+      const push = THROW.KNOCKBACK_PX[reaction];
+      if (push > 0) p.position = moveWithCollision(p.position, dir, push, 1, p.hitbox, this.grid);
+      p.stunnedUntil = this.clockMs + THROW.REACTION_MS[reaction];
+      p.reaction = reaction;
+      p.moving = false;
+      this.endTalk(p.id);
+      this.pushHit(a, { kind: 'player', id: p.id }, reaction, impact, p.position);
+      return true;
+    }
+    for (const agent of this.npcs.agents) {
+      if (!agent.present || !near(agent.position)) continue;
+      const partner = this.talkPartner.get(agent.id);
+      if (partner !== undefined) this.endTalk(partner);
+      if (!this.npcs.hit(agent.id, dir, reaction)) continue;
+      this.pushHit(a, { kind: 'npc', id: agent.id }, reaction, impact, agent.position);
+      return true;
+    }
+    return false;
+  }
+
+  private pushHit(
+    a: Projectile,
+    target: ThrowTarget,
+    reaction: Reaction,
+    impact: number,
+    at: Vec2,
+  ): void {
+    this.events.push({
+      type: 'hit',
+      id: a.id,
+      target,
+      reaction,
+      impact: Math.round(impact * 100) / 100,
+      x: at.x,
+      y: at.y,
+      dx: a.dx,
+      dy: a.dy,
+    });
   }
 
   private setDecor(on: boolean): void {

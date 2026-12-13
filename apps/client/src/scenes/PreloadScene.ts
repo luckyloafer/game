@@ -29,6 +29,7 @@ export class PreloadScene extends Phaser.Scene {
     this.load.json(AssetKeys.AREA_MANIFEST, AssetPaths.AREA_MANIFEST);
     const frame = { frameWidth: SPRITE_FRAME_SIZE, frameHeight: SPRITE_FRAME_SIZE };
     this.load.spritesheet(AssetKeys.PLAYER, AssetPaths.PLAYER, frame);
+    this.load.spritesheet(AssetKeys.PLAYER_FEMALE, AssetPaths.PLAYER_FEMALE, frame);
     this.load.spritesheet(AssetKeys.NPCS, AssetPaths.NPCS, frame);
     this.load.spritesheet(AssetKeys.EMOTES, AssetPaths.EMOTES, frame);
     this.load.spritesheet(AssetKeys.FESTIVE, AssetPaths.FESTIVE, frame);

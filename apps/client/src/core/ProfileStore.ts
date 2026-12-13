@@ -1,4 +1,4 @@
-import { normalizePlayerName } from '@lifesim/shared';
+import { isPlayerGender, normalizePlayerName, type PlayerGender } from '@lifesim/shared';
 
 const STORAGE_KEY = 'lifesim.profile.v1';
 
@@ -9,20 +9,23 @@ function guestName(): string {
 }
 
 /**
- * The player's display name, remembered in this browser. Stored values are untrusted: they are
- * re-validated with the same rules the server applies, falling back to a random guest name.
+ * The player's display name and gender, remembered in this browser. Stored values are
+ * untrusted: they are re-validated with the same rules the server applies, falling back to a
+ * random guest name and no gender (the join form then asks for one).
  */
 export class ProfileStore {
   private current: string;
+  private currentGender: PlayerGender | null = null;
 
   constructor() {
     let stored: string | null = null;
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       const parsed: unknown = raw === null ? null : JSON.parse(raw);
-      if (typeof parsed === 'object' && parsed !== null && 'name' in parsed) {
-        const { name } = parsed;
+      if (typeof parsed === 'object' && parsed !== null) {
+        const { name, gender } = parsed as { name?: unknown; gender?: unknown };
         stored = typeof name === 'string' ? normalizePlayerName(name) : null;
+        this.currentGender = isPlayerGender(gender) ? gender : null;
       }
     } catch {
       stored = null;
@@ -34,16 +37,33 @@ export class ProfileStore {
     return this.current;
   }
 
+  /** Null until the player has chosen one. */
+  get gender(): PlayerGender | null {
+    return this.currentGender;
+  }
+
   /** Returns false (and keeps the old name) when the new one isn't acceptable. */
   setName(raw: string): boolean {
     const name = normalizePlayerName(raw);
     if (name === null) return false;
     this.current = name;
+    this.save();
+    return true;
+  }
+
+  setGender(gender: PlayerGender): void {
+    this.currentGender = gender;
+    this.save();
+  }
+
+  private save(): void {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ name }));
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ name: this.current, gender: this.currentGender }),
+      );
     } catch {
       // Not persisted; still used for this session.
     }
-    return true;
   }
 }

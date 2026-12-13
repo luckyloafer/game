@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { LIMITS } from '../constants/game';
 import type { LightRun } from '../festival/christmas';
+import { STALL_KINDS, type Bunting, type FestivalStall } from '../festival/festival';
 import { ITEM_IDS, type ItemId } from '../items/items';
 import type { MoveInput } from '../movement/movement';
 import { NPC_LOOK_COUNT } from '../npc/looks';
 import { NPC_LIMITS } from '../npc/npcSpawn';
 import { isNpcRole, type NpcRole } from '../npc/roles';
+import { REACTIONS, type ThrowEvent } from '../sim/throwing';
 import { AREA_ID_PATTERN } from '../world/areas';
 import { CHAT, isAudioOnlySdp, VOICE } from './chat';
 import { isPlaceCategory, type PlaceCategory, type PlaceInfo } from '../world/places';
@@ -70,10 +72,17 @@ export const playerNameSchema = z
     return name;
   });
 
+/** Genders players choose when they join; picks their character's look. */
+export const PLAYER_GENDERS = ['male', 'female'] as const;
+export type PlayerGender = (typeof PLAYER_GENDERS)[number];
+export const isPlayerGender = (value: unknown): value is PlayerGender =>
+  PLAYER_GENDERS.includes(value as PlayerGender);
+
 /** Unknown keys are dropped (the framework may add its own); the known ones are validated. */
 export const joinOptionsSchema = z.object({
   areaId: z.string().max(64).regex(AREA_ID_PATTERN),
   name: playerNameSchema,
+  gender: z.enum(PLAYER_GENDERS),
 });
 export type JoinOptions = z.input<typeof joinOptionsSchema>;
 
@@ -87,6 +96,7 @@ export const CLIENT_MESSAGES = {
   CHAT: 'chat',
   VOICE: 'voice',
   SIGNAL: 'signal',
+  THROW: 'throw',
 } as const;
 
 const KEY_BITS = { up: 1, down: 2, left: 4, right: 8 } as const;
@@ -160,6 +170,13 @@ export const teleportSchema = z.strictObject({
   y: z.number().min(0).max(1e6),
 });
 
+/** Throw an apple along (dx, dy) with power 0..1 (the server normalises and rate-limits). */
+export const throwSchema = z.strictObject({
+  dx: z.number().min(-1).max(1),
+  dy: z.number().min(-1).max(1),
+  power: z.number().min(0).max(1),
+});
+
 // Server → client messages.
 export const SERVER_MESSAGES = {
   WELCOME: 'welcome',
@@ -168,6 +185,8 @@ export const SERVER_MESSAGES = {
   INVENTORY: 'inventory',
   CHAT: 'chat',
   SIGNAL: 'signal',
+  /** Apple events (thrown / hit / landed) for everyone in the area. */
+  APPLE: 'apple',
 } as const;
 
 /** How browsers reach each other for voice (STUN finds addresses; TURN relays audio). */
@@ -216,10 +235,17 @@ export interface ChristmasDecorPlan {
   readonly smallTrees: readonly TilePoint[];
 }
 
+/** The street festival's decorations (stalls in tiles, bunting in world px). */
+export interface FestivalDecorPlan {
+  readonly stalls: readonly FestivalStall[];
+  readonly bunting: readonly Bunting[];
+}
+
 export interface WelcomeMessage {
   readonly areaId: string;
   readonly npcs: readonly NpcProfile[];
   readonly christmas: ChristmasDecorPlan;
+  readonly festival: FestivalDecorPlan;
   readonly voice: VoiceConfig;
 }
 
@@ -282,6 +308,29 @@ export const welcomeMessageSchema = z.strictObject({
       .max(20_000),
     smallTrees: z.array(tileSchema).max(20_000),
   }),
+  festival: z.strictObject({
+    stalls: z
+      .array(
+        z.strictObject({
+          kind: z.enum(STALL_KINDS),
+          x: z.number().int().min(0).max(LIMITS.MAP_MAX_TILES_PER_SIDE),
+          y: z.number().int().min(0).max(LIMITS.MAP_MAX_TILES_PER_SIDE),
+          facing: z.enum(['up', 'down', 'left', 'right']),
+          name: z.string().max(80),
+        }),
+      )
+      .max(500),
+    bunting: z
+      .array(
+        z.strictObject({
+          x0: z.number().min(-1e5).max(1e6),
+          y0: z.number().min(-1e5).max(1e6),
+          x1: z.number().min(-1e5).max(1e6),
+          y1: z.number().min(-1e5).max(1e6),
+        }),
+      )
+      .max(2000),
+  }),
   voice: z.strictObject({
     iceServers: z
       .array(
@@ -330,6 +379,39 @@ export const toastMessageSchema = z.strictObject({
   text: z.string().max(200),
 }) satisfies z.ZodType<ToastMessage>;
 
+const coordSchema = z.number().min(-1e5).max(1e6);
+const unitSchema = z.number().min(-1.0001).max(1.0001);
+
+/** Apple events; validated before anything is drawn. */
+export const appleMessageSchema: z.ZodType<ThrowEvent> = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('thrown'),
+    id: objectIdSchema,
+    by: z.string().max(64),
+    x: coordSchema,
+    y: coordSchema,
+    dx: unitSchema,
+    dy: unitSchema,
+    speed: z.number().min(0).max(5000),
+    range: z.number().min(0).max(5000),
+  }),
+  z.strictObject({
+    type: z.literal('hit'),
+    id: objectIdSchema,
+    target: z.discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('player'), id: z.string().max(64) }),
+      z.strictObject({ kind: z.literal('npc'), id: objectIdSchema }),
+    ]),
+    reaction: z.enum(REACTIONS),
+    impact: z.number().min(0).max(1),
+    x: coordSchema,
+    y: coordSchema,
+    dx: unitSchema,
+    dy: unitSchema,
+  }),
+  z.strictObject({ type: z.literal('landed'), id: objectIdSchema, x: coordSchema, y: coordSchema }),
+]);
+
 export const inventoryMessageSchema = z.strictObject({
   items: z.partialRecord(
     z.enum(ITEM_IDS),
@@ -347,6 +429,8 @@ export const inventoryMessageSchema = z.strictObject({
  */
 export interface PlayerStateView {
   readonly name: string;
+  /** A PlayerGender ('male' | 'female'). */
+  readonly gender: string;
   readonly x: number;
   readonly y: number;
   readonly facing: string;
@@ -355,6 +439,8 @@ export interface PlayerStateView {
   readonly seq: number;
   /** Voice chat switched on. */
   readonly voice: boolean;
+  /** Reaction to an apple hit ('' | Reaction). */
+  readonly reaction: string;
 }
 
 export interface NpcStateView {
@@ -368,6 +454,8 @@ export interface NpcStateView {
   readonly speech: string;
   readonly present: boolean;
   readonly talking: boolean;
+  /** Reaction to an apple hit ('' | Reaction). */
+  readonly reaction: string;
 }
 
 export interface ReadonlyMapLike<V> {

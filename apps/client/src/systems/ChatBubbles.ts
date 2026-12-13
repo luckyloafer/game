@@ -22,6 +22,13 @@ export class ChatBubbles {
     this.zoom = zoom;
   }
 
+  /** Chat lines showing right now: speaker key → text. */
+  lines(): ReadonlyMap<string, string> {
+    const out = new Map<string, string>();
+    for (const [id, bubble] of this.bubbles) out.set(id, bubble.text.text);
+    return out;
+  }
+
   say(id: string, line: string, now: number): void {
     let bubble = this.bubbles.get(id);
     if (!bubble) {

@@ -454,6 +454,53 @@ export const NPC_ROLES = {
     ],
     calls: ['Plum cake!', 'Christmas cake!'],
   },
+  'stall-vendor': {
+    label: 'Festival vendor',
+    behaviour: 'stand',
+    workTiles: [],
+    activities: ['cash', 'shop', 'tea'],
+    speed: 40,
+    radius: 1,
+    bases: ['man', 'elder', 'worker', 'lady', 'woman'],
+    lines: [
+      'Festival rush! Since morning I have not sat down even once.',
+      'Everything fresh, everything hot. Take, take — today special price!',
+      'My father ran this cart before me. Thirty years on this street.',
+      'Careful with the apples flying around, these youngsters are mad today!',
+    ],
+    calls: ['Come, come!', 'Special price!', 'Fresh, hot!', 'Last few left!'],
+  },
+  reveller: {
+    label: 'Festival-goer',
+    behaviour: 'wander',
+    workTiles: [],
+    activities: ['phone', 'chat', 'wave', 'sing'],
+    speed: 50,
+    radius: 6,
+    bases: [],
+    lines: [
+      'What a crowd! The whole city is out on the street today.',
+      'Try the idli at the corner cart — soft like cotton!',
+      'My kids want every toy on that cart. Every single one!',
+      'The drummers will play till midnight. Dance with us!',
+      'Hyderabad festivals are the best — food, lights, music, everything.',
+    ],
+    calls: ['Happy festival!', 'Woohoo!', 'Look at the lights!'],
+  },
+  drummer: {
+    label: 'Dhol player',
+    behaviour: 'stand',
+    workTiles: [],
+    activities: ['sing'],
+    speed: 40,
+    radius: 1,
+    bases: ['man', 'young', 'worker'],
+    lines: [
+      'Dhum dhum dhum! Feel the beat? Come, dance a little!',
+      'We play at every festival in the colony. Tonight we go till late.',
+    ],
+    calls: ['♪ Dhum-tak! ♪', '♪ Dhol baje! ♪'],
+  },
 } as const satisfies Readonly<Record<string, NpcRoleDef>>;
 
 export type NpcRole = keyof typeof NPC_ROLES;

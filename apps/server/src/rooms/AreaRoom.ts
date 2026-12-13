@@ -22,11 +22,13 @@ import {
   SERVER_MESSAGES,
   talkSchema,
   teleportSchema,
+  throwSchema,
   worldClock,
   WorldSimulation,
   type ActionResult,
   type DialogMessage,
   type InventoryMessage,
+  type PlayerGender,
   type ToastMessage,
   type WelcomeMessage,
   type WorldChange,
@@ -51,6 +53,7 @@ export interface AreaRoomDeps {
 
 interface AuthResult {
   readonly name: string;
+  readonly gender: PlayerGender;
   readonly ip: string;
 }
 
@@ -74,9 +77,9 @@ function admit(deps: AreaRoomDeps, options: unknown, context: AuthContext): Auth
   const ip = context.ip ?? 'unknown';
   if (!deps.limiter.canAcquire(ip)) throw new ServerError(429, 'Too many connections');
   const parsed = joinOptionsSchema.safeParse(options);
-  if (!parsed.success) throw new ServerError(400, 'Invalid name or area');
+  if (!parsed.success) throw new ServerError(400, 'Invalid name, gender or area');
   if (!deps.content.get(parsed.data.areaId)) throw new ServerError(404, 'Unknown area');
-  return { name: parsed.data.name, ip };
+  return { name: parsed.data.name, gender: parsed.data.gender, ip };
 }
 
 /**
@@ -117,6 +120,9 @@ export class AreaRoom extends Room<{ state: AreaState }> {
     [CLIENT_MESSAGES.SIGNAL]: validate(signalSchema, (client, signal) => {
       this.relaySignal(client, signal);
     }),
+    [CLIENT_MESSAGES.THROW]: validate(throwSchema, (client, { dx, dy, power }) => {
+      this.sim.throwApple(client.sessionId, { x: dx, y: dy }, power, performance.now());
+    }),
   };
 
   private readonly chatLimiter = new RateLimiter(CHAT.BURST, CHAT.PER_MINUTE);
@@ -151,6 +157,7 @@ export class AreaRoom extends Room<{ state: AreaState }> {
       areaId: this.areaId,
       npcs: this.sim.npcProfiles(),
       christmas: { tree, blocked, gifts, cakeStall, lanterns, lights, smallTrees },
+      festival: { stalls: this.sim.festival.stalls, bunting: this.sim.festival.bunting },
       voice: this.deps.config.voice,
     };
 
@@ -158,6 +165,7 @@ export class AreaRoom extends Room<{ state: AreaState }> {
       this.sim.tick(deltaMs / 1000);
       this.syncPlayers();
       this.syncPeople();
+      this.broadcastApples();
     }, NET.TICK_MS);
     this.clock.setInterval(() => {
       this.syncClock(this.deps.now?.() ?? new Date());
@@ -174,11 +182,12 @@ export class AreaRoom extends Room<{ state: AreaState }> {
   }
 
   override onJoin(client: Client): void {
-    const { name, ip } = authOf(client);
+    const { name, gender, ip } = authOf(client);
     this.deps.limiter.acquire(ip);
     const player = this.sim.addPlayer(client.sessionId, name, performance.now());
     const view = new PlayerState();
     view.name = player.name;
+    view.gender = gender;
     this.state.players.set(client.sessionId, view);
     this.syncPlayers();
     client.send(SERVER_MESSAGES.WELCOME, this.welcome);
@@ -315,6 +324,8 @@ export class AreaRoom extends Room<{ state: AreaState }> {
       if (view.facing !== p.facing) view.facing = p.facing;
       if (view.moving !== p.moving) view.moving = p.moving;
       if (view.seq !== p.seq) view.seq = p.seq;
+      const reaction = p.reaction ?? '';
+      if (view.reaction !== reaction) view.reaction = reaction;
     }
   }
 
@@ -336,7 +347,14 @@ export class AreaRoom extends Room<{ state: AreaState }> {
       if (view.speech !== speech) view.speech = speech;
       if (view.present !== a.present) view.present = a.present;
       if (view.talking !== a.isTalking) view.talking = a.isTalking;
+      const reaction = a.reaction ?? '';
+      if (view.reaction !== reaction) view.reaction = reaction;
     }
+  }
+
+  /** Apples in flight, hits and misses: everyone in the area sees them. */
+  private broadcastApples(): void {
+    for (const event of this.sim.drainEvents()) this.broadcast(SERVER_MESSAGES.APPLE, event);
   }
 
   /** Hyderabad time drives day and night (and who is out), plus Christmas in December. */

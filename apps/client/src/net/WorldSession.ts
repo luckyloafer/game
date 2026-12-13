@@ -4,12 +4,16 @@ import type {
   DialogMessage,
   Direction,
   Environment,
+  FestivalDecorPlan,
   InputFrame,
   ItemId,
   NpcActivity,
   NpcProfile,
+  PlayerGender,
+  Reaction,
   SignalKind,
   SignalMessage,
+  ThrowEvent,
   Vec2,
   VoiceConfig,
 } from '@lifesim/shared';
@@ -23,17 +27,21 @@ export interface NpcLive {
   readonly speech: string | null;
   readonly present: boolean;
   readonly isTalking: boolean;
+  /** Reacting to an apple hit (falls over on hard hits), or null. */
+  readonly reaction: Reaction | null;
 }
 
 /** Another player in the same area (smoothed for display). */
 export interface OtherPlayer {
   readonly id: string;
   readonly name: string;
+  readonly gender: PlayerGender;
   readonly position: Vec2;
   readonly facing: Direction;
   readonly moving: boolean;
   /** Voice chat switched on. */
   readonly voice: boolean;
+  readonly reaction: Reaction | null;
 }
 
 /** The authority's view of the local player: where it put them after which input frame. */
@@ -41,6 +49,8 @@ export interface AuthoritativeSelf {
   readonly x: number;
   readonly y: number;
   readonly seq: number;
+  /** Knocked about by an apple right now (the player can't walk), or null. */
+  readonly reaction: Reaction | null;
 }
 
 export interface SessionListener {
@@ -55,6 +65,8 @@ export interface SessionListener {
   readonly chat: (message: ChatMessage) => void;
   /** Voice connection set-up from another player. */
   readonly signal: (message: SignalMessage) => void;
+  /** An apple was thrown, hit someone, or landed (everyone sees these). */
+  readonly apple: (event: ThrowEvent) => void;
   /** The connection dropped and is being re-established, or is back (online only). */
   readonly connection: (state: 'online' | 'reconnecting') => void;
   /** The connection to the server was lost for good (never called offline). */
@@ -71,6 +83,8 @@ export interface WorldSession {
   /** Everyone who lives in the area (fixed details). */
   readonly people: readonly NpcProfile[];
   readonly christmas: ChristmasDecorPlan;
+  /** The street festival (always on): stalls and flags. */
+  readonly festival: FestivalDecorPlan;
   /** Your id in the shared world (null offline, where there is nobody else). */
   readonly selfId: string | null;
   /** How to reach other players for voice (null offline). */
@@ -87,6 +101,8 @@ export interface WorldSession {
   talk(id: number): void;
   endTalk(): void;
   teleport(x: number, y: number): void;
+  /** Throws an apple along (dx, dy) with power 0..1. */
+  throwApple(dx: number, dy: number, power: number): void;
   chat(text: string): void;
   setVoice(enabled: boolean): void;
   signal(to: string, kind: SignalKind, sdp?: string): void;

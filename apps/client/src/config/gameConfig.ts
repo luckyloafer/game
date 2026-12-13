@@ -8,6 +8,8 @@ export function createGameConfig(
     parent: 'game-root',
     backgroundColor: '#1b1d23',
     pixelArt: true,
+    // The 3D world is drawn behind the game canvas; empty parts of it stay see-through.
+    transparent: true,
     banner: import.meta.env.DEV,
     disableContextMenu: true,
     scale: {

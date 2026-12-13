@@ -30,7 +30,7 @@ export class Player implements Body {
   constructor(
     scene: Phaser.Scene,
     spawn: Vec2,
-    private readonly textureKey: string,
+    private textureKey: string,
   ) {
     registerCharacterAnimations(scene.anims, textureKey);
     this.feet = spawn;
@@ -71,6 +71,20 @@ export class Player implements Body {
   idle(): void {
     this.walking = false;
     this.syncView();
+  }
+
+  /** Switches the character sheet (the look chosen when joining). */
+  setLook(textureKey: string): void {
+    if (textureKey === this.textureKey) return;
+    registerCharacterAnimations(this.sprite.scene.anims, textureKey);
+    this.textureKey = textureKey;
+    this.sprite.anims.stop();
+    this.sprite.setTexture(textureKey, idleFrame(this.dir));
+    this.syncView();
+  }
+
+  get isWalking(): boolean {
+    return this.walking;
   }
 
   private syncView(): void {
