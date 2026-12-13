@@ -1,4 +1,4 @@
-import type Phaser from 'phaser';
+import Phaser from 'phaser';
 import { KeyCap, panel } from './widgets';
 import { COLORS, labelStyle, UI_DEPTH, UiKeys, uiTextStyle } from './theme';
 
@@ -17,10 +17,15 @@ export class DialogBox {
   private readonly key: KeyCap;
   private readonly hint: Phaser.GameObjects.Text;
   private open = false;
+  private touch = false;
 
-  constructor(scene: Phaser.Scene) {
+  constructor(scene: Phaser.Scene, onTap?: () => void) {
     const d = UI_DEPTH.DIALOG;
     this.bg = panel(scene, 0, 0, 100, 100, UiKeys.PANEL_DEPTH).setDepth(d);
+    // Touch screens have no E key: tapping the dialog closes it.
+    if (onTap) {
+      this.bg.setInteractive().on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, onTap);
+    }
     this.title = scene.add
       .text(0, 0, '', labelStyle({ fontSize: '19px', color: COLORS.blue }))
       .setDepth(d + 1);
@@ -37,6 +42,13 @@ export class DialogBox {
 
   get isOpen(): boolean {
     return this.open;
+  }
+
+  /** Touch screens: "Tap to close" instead of the E key. */
+  setTouch(touch: boolean): void {
+    this.touch = touch;
+    this.hint.setText(touch ? 'Tap to close' : 'Close');
+    this.setVisible(this.open);
   }
 
   show(title: string | null, text: string, viewWidth: number, viewHeight: number): void {
@@ -72,7 +84,7 @@ export class DialogBox {
     this.bg.setVisible(visible);
     this.title.setVisible(visible);
     this.body.setVisible(visible);
-    this.key.setVisible(visible);
+    this.key.setVisible(visible && !this.touch);
     this.hint.setVisible(visible);
   }
 }

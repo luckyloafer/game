@@ -164,6 +164,13 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
   renders with a fallback); body text uses the system UI font for readability. Names and
   messages that come from data or players (place and map names, prompts, toasts) use the bold
   body font (`labelStyle`): at small canvas sizes Kenney Future's K and X look like H.
+- **HUD layout (`UIScene`):** only the minimap card, a Settings button and (touch) the
+  joystick (`ui/TouchControls`) stay on screen. The Settings panel is a modal whose contents
+  (player info, zoom, view, map, players, time, Christmas, voice, chat, exit, key list) flow
+  into rows that fit the screen width. Touch screens need no other buttons: the prompt and
+  dialogs are tappable (they emit the `interact` touch action), and a press on the world that
+  stays within 8 px charges a throw (`throw-start` / `throw-end`), while one that moves turns
+  the camera and cancels it (`throw-cancel`).
 - **Input:** action keys are latched from key-down events (not polled), so fast taps are never
   lost and OS key-repeat does not re-trigger actions. Zoom keys match the produced character
   (`+`, `-`, `0`), so they work across keyboard layouts and browsers.

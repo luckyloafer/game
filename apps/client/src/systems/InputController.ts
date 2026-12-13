@@ -152,6 +152,9 @@ export class InputController {
       case 'throw-end':
         this.releaseCharge();
         break;
+      case 'throw-cancel':
+        this.chargeSince = null;
+        break;
     }
   }
 

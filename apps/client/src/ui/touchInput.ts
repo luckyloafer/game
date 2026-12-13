@@ -1,6 +1,6 @@
 import type { MoveInput } from '@lifesim/shared';
 
-/** Buttons on the touch screen; each acts like its keyboard key. */
+/** On-screen controls (touch gestures and Settings buttons); each acts like its keyboard key. */
 export const TOUCH_ACTIONS = [
   'interact',
   'chat',
@@ -8,6 +8,7 @@ export const TOUCH_ACTIONS = [
   'exit',
   'throw-start',
   'throw-end',
+  'throw-cancel',
 ] as const;
 export type TouchAction = (typeof TOUCH_ACTIONS)[number];
 

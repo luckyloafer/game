@@ -629,7 +629,7 @@ export class WorldScene extends Phaser.Scene {
             name: this.services.profile.name,
           }
         : null,
-      others: session?.others() ?? [],
+      others: session ? [...session.others()] : [],
       people: session?.people ?? [],
       npc: (id) => session?.npc(id),
       isDoorOpen: (id) => session?.isDoorOpen(id) ?? false,

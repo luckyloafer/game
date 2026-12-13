@@ -100,7 +100,8 @@ export interface FrameInput {
   /** What the camera looks at (the player, or the spawn before they join). */
   readonly focus: Vec2;
   readonly self: SelfView | null;
-  readonly others: Iterable<OtherPlayer>;
+  /** An array (read more than once per frame: characters, then labels). */
+  readonly others: readonly OtherPlayer[];
   readonly people: readonly NpcProfile[];
   readonly npc: (id: number) => NpcLive | undefined;
   readonly isDoorOpen: (id: number) => boolean;

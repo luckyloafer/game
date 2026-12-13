@@ -37,30 +37,37 @@ shares it. If no server is reachable the area opens **offline** in your browser 
 HUD says _Offline_). Maps made in the map editor are always played offline. A dropped
 connection reconnects automatically within 20 s.
 
+The screen stays clear while you play: only the **minimap** (top-right), a **⚙ Settings** button
+under it and, on touch screens, the joystick are always shown. Everything else — your name,
+status and items, zoom, 2D/3D view, the full-screen map, the player list, time of day,
+Christmas, voice, chat, leaving the area and the keyboard shortcuts — is in the Settings panel
+(click outside it, × or Esc to close). Prompts, dialogs, messages and chat appear only when
+needed.
+
 Controls:
 
 | Key / input                     | Action                                                           |
 | ------------------------------- | ---------------------------------------------------------------- |
 | WASD / arrow keys               | Move (relative to the camera in 3D)                              |
-| E / Space                       | Interact (talk to people, read signs, open doors, pick up items) |
+| E / Space (or click the prompt) | Interact (talk to people, read signs, open doors, pick up items) |
 | F (hold, release)               | Throw an apple — hold longer for a harder throw                  |
 | Drag with the mouse / finger    | Turn the camera around you and tilt it (3D)                      |
 | Z / C                           | Turn the camera left / right (3D)                                |
 | Enter or `/`                    | Chat with players near you (Enter sends, Esc cancels)            |
-| V (or the **Voice** button)     | Voice chat on/off: talk to players near you with your microphone |
-| Mouse wheel, `+` / `−`, buttons | Zoom in / out (25 %–400 %); `0` or clicking the % resets         |
+| V (or **Voice** in Settings)    | Voice chat on/off: talk to players near you with your microphone |
+| Mouse wheel, `+` / `−`          | Zoom in / out (25 %–400 %); `0` resets (also in Settings)        |
 | Click the minimap               | Teleport to that spot                                            |
-| T (or the **Map** button)       | Full-screen map (see below); T/Esc close                         |
-| P (or the **Players** button)   | Who has joined the area — click a name to find them on the map   |
+| T (or **Map** in Settings)      | Full-screen map (see below); T/Esc close                         |
+| P (or **Players** in Settings)  | Who has joined the area — click a name to find them on the map   |
 | B                               | 3D world on/off (Kenney 3D models, or the classic 2D tile view)  |
 | M                               | Back to the area picker (or the map editor / My maps)            |
-| Esc                             | Close dialogs / the map                                          |
+| Esc                             | Close dialogs / the map / Settings                               |
 
 Teleports snap to the nearest tile you could walk to from the spawn (never into water, walls,
 closed doors or sealed buildings).
 
-**Players and the map.** Everyone shows their name above their head (yours in gold). The
-**Players** button (or **P**) lists who has joined the area, you first, with how far away each
+**Players and the map.** Everyone shows their name above their head (yours in gold).
+**Players** (in Settings, or **P**) lists who has joined the area, you first, with how far away each
 person is; the minimap shows other players as blue dots. On the full-screen map (**T**):
 
 - drag to move around; zoom with the mouse wheel, a two-finger pinch, the **+ / −** buttons or
@@ -70,11 +77,13 @@ person is; the minimap shows other players as blue dots. On the full-screen map 
   drag it. **Find me** follows you;
 - click anywhere else to teleport there.
 
-**Phones and tablets:** a virtual joystick (bottom-left) moves you in 8 directions, and on-screen
-**Use**, **Throw** (hold to charge), **Chat**, **3D** and **Exit** buttons (bottom-right) do what
-E, F, Enter, B and M do; drag anywhere else on the screen to turn the camera. They appear
-automatically on touch screens (or on the first touch); the other HUD buttons (zoom, map, time,
-voice) are tappable too.
+**Phones and tablets:** a virtual joystick (bottom-left) moves you in 8 directions (it appears
+automatically on touch screens, or on the first touch). There are no other buttons on screen:
+
+- **tap the prompt** ("Tap · Talk to Ravi…") to use, talk or open; tap a dialog to close it;
+- **press and hold anywhere on the world** to charge an apple throw, and let go to throw;
+- **drag** across the world to turn the camera (a drag never throws);
+- chat, 2D/3D, the map, zoom and leaving the area are in **⚙ Settings**.
 
 **Throwing apples.** Apples are unlimited (with a short cooldown) and fly towards whoever is in
 front of you (auto-aim within ~12 tiles), arcing over the crowd. The server decides who gets hit
@@ -89,7 +98,7 @@ apples splat on walls or the ground.
   sees it in the chat box (bottom-left) and in a bubble above your head; players further away
   don't. If nobody is close enough, you're told. Click a name in the chat box to **mute** (or
   unmute) that player's chat and voice.
-- **Voice chat:** press **V** or the **Voice** button and allow the microphone. You hear the
+- **Voice chat:** press **V** or **Voice** in Settings and allow the microphone. You hear the
   players within about 10 tiles who have voice on (their name tag turns green with a 🎙), louder
   the closer they are; connections open and close by themselves as you walk around (up to the
   6 nearest). The button shows how many people you're talking with.
@@ -100,13 +109,13 @@ apples splat on walls or the ground.
 ## Day, night and Christmas
 
 - **Time of day:** online, the world follows the **real clock in Hyderabad** (IST): day from
-  6:30 am, evening from 5:30 pm, night from 8 pm (and dusk from 5:30 am). The HUD shows the
-  time. Offline (editor maps), press **N** or the time button to switch between day, evening
+  6:30 am, evening from 5:30 pm, night from 8 pm (and dusk from 5:30 am). Settings shows the
+  time. Offline (editor maps), press **N** or the time button in Settings to switch between day, evening
   (warm dusk) and night. Street lights, stalls and the tree glow, windows light up (and switch off while
   you're inside that building), and a soft light follows you. At night most office workers,
   joggers and shoppers have gone home; vendors, guards and residents stay out.
-- **Christmas:** online it runs **all of December** for everyone; offline press **X** or the
-  **Xmas** button (on by default in December). Every area
+- **Christmas:** online it runs **all of December** for everyone; offline press **X** or
+  **Xmas** in Settings (on by default in December). Every area
   gets a celebration plaza near the start with a big decorated tree, gifts, **Santa Claus**
   (he gives you a gift), **carol singers** in Santa hats, a **plum-cake stall** (a free slice),
   and visitors taking photos. Homes hang paper **star lanterns**, facades get twinkling

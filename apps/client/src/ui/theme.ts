@@ -55,6 +55,7 @@ export const UI_DEPTH = {
   PROMPT: 20,
   PLAYER_LIST: 30,
   DIALOG: 50,
+  SETTINGS: 60,
   MAP_OVERLAY: 100,
 } as const;
 

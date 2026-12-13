@@ -10,7 +10,7 @@ import type { VoiceState } from '../net/VoiceChat';
 import { ChatPanel } from '../ui/dom/ChatPanel';
 import { Button, KeyCap, panel, RoundButton } from '../ui/widgets';
 import { TouchControls } from '../ui/TouchControls';
-import { NO_MOVE } from '../ui/touchInput';
+import { NO_MOVE, type TouchAction } from '../ui/touchInput';
 import { PlayerList } from '../ui/PlayerList';
 import { WorldMapOverlay } from '../ui/WorldMapOverlay';
 
@@ -25,11 +25,13 @@ const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, { text: string; color
 };
 const MARGIN = 14;
 const HEADER = 36;
+/** A press on the world that moves further than this (screen px) turns the camera instead. */
+const DRAG_THRESHOLD = 8;
 const CONTROLS: readonly [string, string][] = [
   ['WASD', 'Move'],
   ['E', 'Use'],
-  ['F', 'Throw'],
-  ['Z/C', 'Turn'],
+  ['F', 'Throw (hold)'],
+  ['Z/C', 'Turn camera'],
   ['Enter', 'Chat'],
   ['V', 'Voice'],
   ['T', 'Map'],
@@ -37,7 +39,9 @@ const CONTROLS: readonly [string, string][] = [
   ['N', 'Time'],
   ['X', 'Xmas'],
   ['B', '2D/3D'],
+  ['+/−', 'Zoom'],
   ['M', 'Areas'],
+  ['Esc', 'Close'],
 ];
 const VOICE_LABELS: Readonly<
   Record<VoiceState | 'unavailable', { label: string; variant: 'green' | 'grey' | 'yellow' }>
@@ -50,46 +54,69 @@ const VOICE_LABELS: Readonly<
   unavailable: { label: 'Voice', variant: 'grey' },
 };
 
-/** Screen-space HUD. Presentational: renders state pushed by the world and sends player intents. */
+/** Something laid out in the Settings panel: its size, and how to put it somewhere. */
+interface Slot {
+  readonly w: number;
+  readonly h: number;
+  readonly place: (x: number, y: number) => void;
+}
+
+/**
+ * Screen-space HUD. Presentational: renders state pushed by the world and sends player intents.
+ * Only the minimap, a Settings button and (on touch screens) the joystick stay on screen; every
+ * other option lives in the Settings panel. Prompts, dialogs, toasts and chat come and go.
+ */
 export class UIScene extends Phaser.Scene {
   private dialog!: DialogBox;
   private minimap!: Minimap;
   private worldMap!: WorldMapOverlay;
+  private playerList!: PlayerList;
   private areaName = '';
   private toastTimer: Phaser.Time.TimerEvent | undefined;
 
-  // Player card
-  private card!: Phaser.GameObjects.NineSlice;
+  // Minimap card (always on screen) and the Settings button under it.
+  private mapCard!: Phaser.GameObjects.NineSlice;
+  private mapHeader!: Phaser.GameObjects.NineSlice;
+  private areaTitle!: Phaser.GameObjects.Text;
+  private attribution!: Phaser.GameObjects.Text;
+  private settingsButton!: Button;
+
+  // Settings panel
+  private settingsOpen = false;
+  private settingsBackdrop!: Phaser.GameObjects.Rectangle;
+  private settingsBg!: Phaser.GameObjects.NineSlice;
+  private settingsTitle!: Phaser.GameObjects.Text;
+  private settingsClose!: RoundButton;
+  private sectionTitles!: Record<'view' | 'world' | 'people' | 'keys', Phaser.GameObjects.Text>;
   private avatar!: Phaser.GameObjects.Image;
   private playerName!: Phaser.GameObjects.Text;
   private statusText!: Phaser.GameObjects.Text;
   private itemIcons: Phaser.GameObjects.Image[] = [];
   private itemCounts: Phaser.GameObjects.Text[] = [];
-
-  // Minimap card + zoom controls
-  private mapCard!: Phaser.GameObjects.NineSlice;
-  private mapHeader!: Phaser.GameObjects.NineSlice;
-  private areaTitle!: Phaser.GameObjects.Text;
   private zoomOut!: RoundButton;
   private zoomIn!: RoundButton;
   private zoomLabel!: Button;
+  private viewButton!: Button;
   private mapButton!: Button;
   private timeButton!: Button;
   private xmasButton!: Button;
-  private voiceButton!: Button;
   private playersButton!: Button;
-  private playerList!: PlayerList;
+  private voiceButton!: Button;
+  private chatButton!: Button;
+  private exitButton!: Button;
+  private controls: { key: KeyCap; label: Phaser.GameObjects.Text }[] = [];
+  private voiceAvailable = false;
+  private chatAvailable = false;
   private playerCount = 0;
+
   private chat: ChatPanel | undefined;
   private touch: TouchControls | undefined;
 
-  // Bottom: prompt, controls, attribution, toast
+  // Prompt (tap it to use) and toast
   private promptBg!: Phaser.GameObjects.NineSlice;
   private promptKey!: KeyCap;
+  private promptTap!: KeyCap;
   private promptText!: Phaser.GameObjects.Text;
-  private controlsBg!: Phaser.GameObjects.NineSlice;
-  private controls: { key: KeyCap; label: Phaser.GameObjects.Text }[] = [];
-  private attribution!: Phaser.GameObjects.Text;
   private toastBg!: Phaser.GameObjects.NineSlice;
   private toastText!: Phaser.GameObjects.Text;
 
@@ -100,19 +127,19 @@ export class UIScene extends Phaser.Scene {
   create(): void {
     const { bus } = this.services;
     this.toastTimer = undefined;
+    this.settingsOpen = false;
+    this.itemIcons = [];
+    this.itemCounts = [];
+    const act = (action: TouchAction) => {
+      bus.emit('touch-action', { action });
+    };
 
-    this.createPlayerCard();
     this.createMapCard();
-    this.createBottomBar();
-    this.touch = new TouchControls(
-      this,
-      (move) => {
-        bus.emit('touch-move', move);
-      },
-      (action) => {
-        bus.emit('touch-action', { action });
-      },
-    );
+    this.createSettings();
+    this.createPromptAndToast();
+    this.touch = new TouchControls(this, (move) => {
+      bus.emit('touch-move', move);
+    });
     this.touch.setVisible(prefersTouch());
     // Touch laptops and phones that don't report a coarse pointer: show on the first touch.
     const onFirstTouch = (pointer: Phaser.Input.Pointer) => {
@@ -122,26 +149,60 @@ export class UIScene extends Phaser.Scene {
     };
     this.input.on(Phaser.Input.Events.POINTER_DOWN, onFirstTouch);
 
-    // Dragging the world (not a button or the joystick) turns and tilts the 3D camera.
-    let drag: { id: number; x: number; y: number } | null = null;
+    // Pressing on the world (not the HUD or the joystick): dragging turns and tilts the 3D
+    // camera; on a touch screen, holding still charges an apple throw, thrown on release.
+    let drag: {
+      id: number;
+      x: number;
+      y: number;
+      startX: number;
+      startY: number;
+      moved: boolean;
+      throwing: boolean;
+    } | null = null;
     const onDragStart = (pointer: Phaser.Input.Pointer) => {
-      if (this.worldMap.isOpen || this.touch?.owns(pointer)) return;
+      if (drag || this.worldMap.isOpen || this.touch?.owns(pointer)) return;
       if (this.input.hitTestPointer(pointer).length > 0) return;
-      drag = { id: pointer.id, x: pointer.x, y: pointer.y };
+      const throwing = pointer.wasTouch;
+      drag = {
+        id: pointer.id,
+        x: pointer.x,
+        y: pointer.y,
+        startX: pointer.x,
+        startY: pointer.y,
+        moved: false,
+        throwing,
+      };
+      if (throwing) act('throw-start');
     };
     const onDragMove = (pointer: Phaser.Input.Pointer) => {
       if (!drag || pointer.id !== drag.id || !pointer.isDown) return;
+      if (!drag.moved) {
+        if (Math.hypot(pointer.x - drag.startX, pointer.y - drag.startY) < DRAG_THRESHOLD) return;
+        drag.moved = true;
+        if (drag.throwing) {
+          drag.throwing = false;
+          act('throw-cancel');
+        }
+      }
       bus.emit('camera-drag', { dx: pointer.x - drag.x, dy: pointer.y - drag.y });
       drag.x = pointer.x;
       drag.y = pointer.y;
     };
     const onDragEnd = (pointer: Phaser.Input.Pointer) => {
-      if (drag?.id === pointer.id) drag = null;
+      if (drag?.id !== pointer.id) return;
+      if (drag.throwing) act('throw-end');
+      drag = null;
     };
     this.input.on(Phaser.Input.Events.POINTER_DOWN, onDragStart);
     this.input.on(Phaser.Input.Events.POINTER_MOVE, onDragMove);
     this.input.on(Phaser.Input.Events.POINTER_UP, onDragEnd);
     this.input.on(Phaser.Input.Events.POINTER_UP_OUTSIDE, onDragEnd);
+    const onEscape = () => {
+      if (this.settingsOpen) this.setSettingsOpen(false);
+    };
+    this.input.keyboard?.on('keydown-ESC', onEscape);
+
     this.chat = new ChatPanel(this.game, {
       send: (text) => {
         bus.emit('chat-send-requested', { text });
@@ -151,7 +212,10 @@ export class UIScene extends Phaser.Scene {
       },
     });
 
-    this.dialog = new DialogBox(this);
+    // Tapping a dialog closes it (like E), so touch screens need no Use button.
+    this.dialog = new DialogBox(this, () => {
+      act('interact');
+    });
     const teleport = (x: number, y: number) => {
       bus.emit('teleport-requested', { x, y });
     };
@@ -185,6 +249,7 @@ export class UIScene extends Phaser.Scene {
         this.attribution.setText(attribution ? `Map data ${attribution}` : '');
         this.attribution.setVisible(attribution !== null);
         this.controls.find((c) => c.key.label.text === 'M')?.label.setText(exitLabel);
+        this.exitButton.setLabel(`Leave: ${exitLabel}`);
         this.layout();
       }),
       bus.on('minimap-ready', (info) => {
@@ -210,6 +275,7 @@ export class UIScene extends Phaser.Scene {
         }
       }),
       bus.on('players-toggle-requested', () => {
+        this.setSettingsOpen(false);
         this.playerList.setVisible(!this.playerList.isOpen);
       }),
       bus.on('map-zoom-requested', ({ step }) => {
@@ -230,7 +296,7 @@ export class UIScene extends Phaser.Scene {
         this.layoutPrompt();
       }),
       bus.on('dialog-opened', ({ title, text }) => {
-        this.dialog.show(title, text, this.scale.width, this.scale.height);
+        this.dialog.show(title, text, this.scale.width, this.dialogBottom());
         this.layoutPrompt();
       }),
       bus.on('dialog-closed', () => {
@@ -244,7 +310,9 @@ export class UIScene extends Phaser.Scene {
         this.renderEnvironment(payload);
       }),
       bus.on('chat-available', ({ available }) => {
+        this.chatAvailable = available;
         this.chat?.setAvailable(available);
+        this.layout();
       }),
       bus.on('chat-open-requested', () => {
         this.chat?.open();
@@ -254,10 +322,10 @@ export class UIScene extends Phaser.Scene {
       }),
       bus.on('voice-state', ({ state, peers }) => {
         const { label, variant } = VOICE_LABELS[state];
+        this.voiceAvailable = state !== 'unavailable';
         this.voiceButton
           .setLabel(state === 'on' && peers > 0 ? `Voice: ${String(peers)} near` : label)
-          .setVariant(variant)
-          .setVisible(state !== 'unavailable');
+          .setVariant(variant);
         this.layout();
       }),
       bus.on('player-status', ({ name, gender, connection }) => {
@@ -278,6 +346,7 @@ export class UIScene extends Phaser.Scene {
       this.input.off(Phaser.Input.Events.POINTER_MOVE, onDragMove);
       this.input.off(Phaser.Input.Events.POINTER_UP, onDragEnd);
       this.input.off(Phaser.Input.Events.POINTER_UP_OUTSIDE, onDragEnd);
+      this.input.keyboard?.off('keydown-ESC', onEscape);
       for (const off of unsubscribe) off();
       this.chat?.destroy();
       this.chat = undefined;
@@ -288,29 +357,7 @@ export class UIScene extends Phaser.Scene {
     bus.emit('ui-ready', null);
   }
 
-  private createPlayerCard(): void {
-    this.card = panel(this, 0, 0, 220, 72, UiKeys.PANEL_DEPTH);
-    this.avatar = this.add.image(0, 0, AssetKeys.PLAYER, 0).setOrigin(0, 0).setScale(1.5);
-    // The name is chosen by the player: bold body font, drawn as plain canvas text.
-    this.playerName = this.add.text(0, 0, '', labelStyle({ fontSize: '15px' }));
-    this.statusText = this.add.text(
-      0,
-      0,
-      '',
-      labelStyle({ fontSize: '12px', color: COLORS.muted }),
-    );
-    for (const id of ITEM_IDS) {
-      this.itemIcons.push(
-        this.add.image(0, 0, AssetKeys.PROPS, ITEM_FRAME[id]).setOrigin(0, 0.5).setScale(0.75),
-      );
-      this.itemCounts.push(
-        this.add.text(0, 0, '0', headingStyle({ fontSize: '14px' })).setOrigin(0, 0.5),
-      );
-    }
-  }
-
   private createMapCard(): void {
-    const { bus } = this.services;
     const d = UI_DEPTH.MINIMAP;
     this.mapCard = panel(this, 0, 0, 200, 100, UiKeys.PANEL_DEPTH).setDepth(d);
     this.mapHeader = panel(this, 0, 0, 200, HEADER, UiKeys.HEADER_BLUE).setDepth(d + 1);
@@ -318,65 +365,138 @@ export class UIScene extends Phaser.Scene {
       .text(0, 0, '', labelStyle({ fontSize: '14px', color: COLORS.white }))
       .setOrigin(0, 0.5)
       .setDepth(d + 2);
+    // OpenStreetMap's licence asks for the credit on the map itself: small, under the minimap.
+    this.attribution = this.add
+      .text(0, 0, '', uiTextStyle({ fontSize: '10px', color: COLORS.muted }))
+      .setDepth(d + 2)
+      .setVisible(false);
+    this.settingsButton = new Button(this, {
+      label: '⚙ Settings',
+      variant: 'blue',
+      fontSize: 14,
+      bodyFont: true,
+      onClick: () => {
+        this.setSettingsOpen(!this.settingsOpen);
+      },
+    }).setDepth(d);
+  }
+
+  private createSettings(): void {
+    const { bus } = this.services;
+    const d = UI_DEPTH.SETTINGS;
+    const act = (action: TouchAction) => {
+      bus.emit('touch-action', { action });
+    };
+    // The backdrop takes clicks outside the panel (closing it) so they never reach the world.
+    this.settingsBackdrop = this.add
+      .rectangle(0, 0, 1, 1, 0x0d0e12, 0.45)
+      .setOrigin(0, 0)
+      .setDepth(d)
+      .setInteractive()
+      .on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => {
+        this.setSettingsOpen(false);
+      });
+    this.settingsBg = panel(this, 0, 0, 100, 100, UiKeys.PANEL_DEPTH).setDepth(d + 1);
+    this.settingsBg.setInteractive();
+    this.settingsTitle = this.add
+      .text(0, 0, 'Settings', headingStyle({ fontSize: '18px' }))
+      .setDepth(d + 2);
+    this.settingsClose = new RoundButton(
+      this,
+      '×',
+      () => {
+        this.setSettingsOpen(false);
+      },
+      { size: 32 },
+    ).setDepth(d + 2);
+    // Body font: the display font draws K like H ("Keyboard").
+    const title = (text: string) =>
+      this.add
+        .text(0, 0, text, labelStyle({ fontSize: '13px', color: COLORS.muted }))
+        .setDepth(d + 2);
+    this.sectionTitles = {
+      view: title('View'),
+      world: title('World'),
+      people: title('People'),
+      keys: title('Keyboard'),
+    };
+
+    const depth = d + 2;
+    this.avatar = this.add
+      .image(0, 0, AssetKeys.PLAYER, 0)
+      .setOrigin(0, 0)
+      .setScale(1.5)
+      .setDepth(depth);
+    // The name is chosen by the player: bold body font, drawn as plain canvas text.
+    this.playerName = this.add.text(0, 0, '', labelStyle({ fontSize: '15px' })).setDepth(depth);
+    this.statusText = this.add
+      .text(0, 0, '', labelStyle({ fontSize: '12px', color: COLORS.muted }))
+      .setDepth(depth);
+    for (const id of ITEM_IDS) {
+      this.itemIcons.push(
+        this.add
+          .image(0, 0, AssetKeys.PROPS, ITEM_FRAME[id])
+          .setOrigin(0, 0.5)
+          .setScale(0.75)
+          .setDepth(depth),
+      );
+      this.itemCounts.push(
+        this.add
+          .text(0, 0, '0', headingStyle({ fontSize: '14px' }))
+          .setOrigin(0, 0.5)
+          .setDepth(depth),
+      );
+    }
+
     const zoom = (step: -1 | 0 | 1) => () => {
       bus.emit('zoom-requested', { step });
     };
-    this.zoomOut = new RoundButton(this, '−', zoom(-1)).setDepth(d);
-    this.zoomIn = new RoundButton(this, '+', zoom(1)).setDepth(d);
-    this.zoomLabel = new Button(this, {
-      label: '100%',
-      bodyFont: true,
-      variant: 'grey',
-      fontSize: 13,
-      onClick: zoom(0),
-    }).setDepth(d);
-    this.mapButton = new Button(this, {
-      label: 'Map',
-      variant: 'blue',
-      fontSize: 14,
-      onClick: () => {
-        this.setWorldMapOpen(!this.worldMap.isOpen);
-      },
-    }).setDepth(d);
-    this.timeButton = new Button(this, {
-      label: 'Day',
-      variant: 'yellow',
-      fontSize: 13,
-      bodyFont: true,
-      onClick: () => {
-        this.services.bus.emit('environment-change-requested', { kind: 'time' });
-      },
-    }).setDepth(d);
+    const button = (
+      label: string,
+      variant: 'blue' | 'grey' | 'yellow' | 'green',
+      onClick: () => void,
+    ) =>
+      new Button(this, { label, variant, fontSize: 13, bodyFont: true, onClick }).setDepth(depth);
+    this.zoomOut = new RoundButton(this, '−', zoom(-1)).setDepth(depth);
+    this.zoomIn = new RoundButton(this, '+', zoom(1)).setDepth(depth);
+    this.zoomLabel = button('100%', 'grey', zoom(0));
+    this.viewButton = button('2D / 3D view', 'grey', () => {
+      this.setSettingsOpen(false);
+      act('buildings');
+    });
+    this.mapButton = button('Map', 'blue', () => {
+      this.setSettingsOpen(false);
+      this.setWorldMapOpen(true);
+    });
+    this.timeButton = button('Day', 'yellow', () => {
+      bus.emit('environment-change-requested', { kind: 'time' });
+    });
     // Body font: the display font draws "X" like "H".
-    this.xmasButton = new Button(this, {
-      label: 'Xmas',
-      variant: 'green',
-      fontSize: 13,
-      bodyFont: true,
-      onClick: () => {
-        this.services.bus.emit('environment-change-requested', { kind: 'christmas' });
-      },
-    }).setDepth(d);
-    this.voiceButton = new Button(this, {
-      label: 'Voice',
-      variant: 'grey',
-      fontSize: 13,
-      bodyFont: true,
-      onClick: () => {
-        this.services.bus.emit('voice-toggle-requested', null);
-      },
-    })
-      .setDepth(d)
-      .setVisible(false);
-    this.playersButton = new Button(this, {
-      label: 'Players: 1',
-      variant: 'blue',
-      fontSize: 13,
-      bodyFont: true,
-      onClick: () => {
-        this.playerList.setVisible(!this.playerList.isOpen);
-      },
-    }).setDepth(d);
+    this.xmasButton = button('Xmas', 'green', () => {
+      bus.emit('environment-change-requested', { kind: 'christmas' });
+    });
+    this.playersButton = button('Players: 1', 'blue', () => {
+      this.setSettingsOpen(false);
+      this.playerList.setVisible(true);
+    });
+    this.voiceButton = button('Voice', 'grey', () => {
+      bus.emit('voice-toggle-requested', null);
+    });
+    this.chatButton = button('Chat', 'grey', () => {
+      this.setSettingsOpen(false);
+      act('chat');
+    });
+    this.exitButton = button('Leave: Areas', 'yellow', () => {
+      this.setSettingsOpen(false);
+      act('exit');
+    });
+    this.controls = CONTROLS.map(([key, label]) => ({
+      key: new KeyCap(this, key, 26).setDepth(depth),
+      label: this.add
+        .text(0, 0, label, uiTextStyle({ fontSize: '14px' }))
+        .setOrigin(0, 0.5)
+        .setDepth(depth),
+    }));
   }
 
   private renderEnvironment({ env, clockMinute }: GameEventMap['world-environment']): void {
@@ -392,30 +512,21 @@ export class UIScene extends Phaser.Scene {
     this.layout();
   }
 
-  private createBottomBar(): void {
+  private createPromptAndToast(): void {
     const d = UI_DEPTH.PROMPT;
-    this.promptBg = panel(this, 0, 0, 100, 48, UiKeys.PANEL_DEPTH).setDepth(d);
+    // Tapping (or clicking) the prompt does what it says, like E: touch screens need no button.
+    this.promptBg = panel(this, 0, 0, 100, 48, UiKeys.PANEL_DEPTH)
+      .setDepth(d)
+      .setInteractive({ useHandCursor: true })
+      .on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => {
+        this.services.bus.emit('touch-action', { action: 'interact' });
+      });
     this.promptKey = new KeyCap(this, 'E').setDepth(d + 1);
+    this.promptTap = new KeyCap(this, 'Tap').setDepth(d + 1);
     this.promptText = this.add
       .text(0, 0, '', labelStyle({ fontSize: '16px' }))
       .setOrigin(0, 0.5)
       .setDepth(d + 1);
-
-    this.controlsBg = panel(this, 0, 0, 100, 44, UiKeys.PANEL);
-    this.controls = CONTROLS.map(([key, label]) => ({
-      key: new KeyCap(this, key, 26),
-      label: this.add.text(0, 0, label, uiTextStyle({ fontSize: '14px' })).setOrigin(0, 0.5),
-    }));
-
-    this.attribution = this.add
-      .text(
-        0,
-        0,
-        '',
-        uiTextStyle({ fontSize: '12px', backgroundColor: '#ffffffd9', padding: { x: 8, y: 4 } }),
-      )
-      .setOrigin(1, 1)
-      .setVisible(false);
 
     this.toastBg = panel(this, 0, 0, 100, 40, UiKeys.BUTTON_GREEN).setDepth(d).setVisible(false);
     this.toastText = this.add
@@ -433,25 +544,18 @@ export class UIScene extends Phaser.Scene {
     this.services.bus.emit('map-visibility-changed', { open: this.worldMap.isOpen });
   }
 
+  private setSettingsOpen(open: boolean): void {
+    if (open === this.settingsOpen) return;
+    this.settingsOpen = open;
+    if (open) this.playerList.setVisible(false);
+    this.settingsButton.setVariant(open ? 'yellow' : 'blue');
+    this.layoutSettings();
+  }
+
   private readonly layout = (): void => {
     const { width, height } = this.scale;
 
-    // Player card (top-left)
-    this.card.setPosition(MARGIN, MARGIN);
-    this.avatar.setPosition(MARGIN + 10, MARGIN + 8);
-    this.playerName.setPosition(MARGIN + 70, MARGIN + 10);
-    this.statusText.setPosition(MARGIN + 70 + this.playerName.width + 10, MARGIN + 13);
-    let ix = MARGIN + 70;
-    this.itemIcons.forEach((icon, k) => {
-      icon.setPosition(ix - 4, MARGIN + 46);
-      const count = this.itemCounts[k];
-      count?.setPosition(ix + 22, MARGIN + 46);
-      ix += 22 + (count?.width ?? 0) + 20;
-    });
-    const nameRight = this.statusText.x + this.statusText.width + 14;
-    this.card.setSize(Math.max(200, ix - MARGIN, nameRight - MARGIN), 72);
-
-    // Minimap card (top-right); narrower on phones so it clears the player card.
+    // Minimap card (top-right); narrower on phones.
     const minMap = width < 560 ? 112 : 180;
     const cardW = Phaser.Math.Clamp(Math.round(width * 0.22), minMap, 260) + 16;
     const cardX = width - MARGIN - cardW;
@@ -461,72 +565,184 @@ export class UIScene extends Phaser.Scene {
       cardW - 16,
       (cardW - 16) * 0.8,
     );
-    const cardH = HEADER + 8 + used.height + (this.minimap.ready ? 14 : 4);
+    let cardH = HEADER + 8 + used.height + (this.minimap.ready ? 14 : 4);
+    if (this.attribution.visible) {
+      this.attribution
+        .setWordWrapWidth(cardW - 16, true)
+        .setPosition(cardX + 8, MARGIN + HEADER + 8 + used.height + 4);
+      cardH += this.attribution.height;
+    }
     this.mapCard.setPosition(cardX, MARGIN).setSize(cardW, cardH);
     this.mapHeader.setPosition(cardX, MARGIN).setSize(cardW, HEADER);
     this.areaTitle.setPosition(cardX + 12, MARGIN + HEADER / 2 - 1);
     this.fitText(this.areaTitle, this.areaName, cardW - 24);
 
-    // Zoom + map controls under the card, right-aligned.
+    // Settings under the card, right-aligned; the player list drops below it.
     const rowY = MARGIN + cardH + 8;
-    let x = width - MARGIN;
-    x -= this.mapButton.width;
-    this.mapButton.setPosition(x, rowY);
-    x -= 6 + this.zoomIn.size;
-    this.zoomIn.setPosition(x, rowY);
-    x -= 6 + this.zoomLabel.width;
-    this.zoomLabel.setPosition(x, rowY);
-    x -= 6 + this.zoomOut.size;
-    this.zoomOut.setPosition(x, rowY);
-
-    // Time of day and Christmas, right-aligned under the zoom row.
-    const envY = rowY + 48;
-    let ex = width - MARGIN - this.xmasButton.width;
-    this.xmasButton.setPosition(ex, envY);
-    ex -= 6 + this.timeButton.width;
-    this.timeButton.setPosition(ex, envY);
-    this.voiceButton.setPosition(width - MARGIN - this.voiceButton.width, envY + 48);
-    // Players: left of the voice button (when there is one), with the list dropping below.
-    const voiceShown = this.voiceButton.bg.visible;
-    const playersX =
-      width - MARGIN - this.playersButton.width - (voiceShown ? this.voiceButton.width + 6 : 0);
-    this.playersButton.setPosition(playersX, envY + 48);
-    const listTop = envY + 96;
+    this.settingsButton.setPosition(width - MARGIN - this.settingsButton.width, rowY);
+    const listTop = rowY + this.settingsButton.height + 8;
     const listBottom =
-      this.touch?.visible === true ? height - this.touch.height - 8 : height - MARGIN - 56;
+      this.touch?.visible === true ? height - this.touch.height - 8 : height - MARGIN;
     this.playerList.layout(width - MARGIN, listTop, Math.max(120, listBottom - listTop));
 
-    // Controls bar (bottom-left); hidden when it would collide with the attribution.
-    let cx = MARGIN + 12;
-    const barY = height - MARGIN - 44;
-    for (const { key, label } of this.controls) {
-      key.setPosition(cx, barY + 7);
-      label.setPosition(cx + key.width + 6, barY + 19);
-      cx += key.width + 6 + label.width + 16;
-    }
-    const barW = cx - MARGIN - 4;
-    this.controlsBg.setPosition(MARGIN, barY).setSize(barW, 44);
-    // Keyboard hints are useless on a touch screen; the on-screen controls take their place.
-    const touch = this.touch?.visible ?? false;
-    const roomForBar =
-      !touch &&
-      width - (this.attribution.visible ? this.attribution.width + 24 : 0) > barW + MARGIN * 2;
-    this.controlsBg.setVisible(roomForBar);
-    for (const { key, label } of this.controls) {
-      key.setVisible(roomForBar);
-      label.setVisible(roomForBar);
-    }
-
-    // The attribution moves above the touch controls so the buttons stay reachable.
-    const bottom = touch && this.touch ? height - this.touch.height : height - MARGIN;
-    this.attribution.setPosition(width - MARGIN, bottom);
     this.touch?.layout(width, height);
     this.toastBg.setY(MARGIN + 4);
     this.layoutPrompt();
     this.layoutToast();
-    this.dialog.layout(width, height);
+    this.layoutSettings();
+    this.dialog.setTouch(this.touch?.visible ?? false);
+    this.dialog.layout(width, this.dialogBottom());
     this.worldMap.layout(width, height);
   };
+
+  /** Dialogs sit above the joystick on touch screens. */
+  private dialogBottom(): number {
+    const touch = this.touch;
+    return touch?.visible === true ? this.scale.height - touch.height + 12 : this.scale.height;
+  }
+
+  /** The Settings panel: centred, its contents flowing into rows that fit its width. */
+  private layoutSettings(): void {
+    const { width, height } = this.scale;
+    const open = this.settingsOpen;
+    const keyboard = !(this.touch?.visible ?? false);
+    const voice = this.voiceAvailable;
+    const chat = this.chatAvailable;
+
+    const always = [
+      this.settingsBackdrop,
+      this.settingsBg,
+      this.settingsTitle,
+      this.avatar,
+      this.playerName,
+      this.statusText,
+      this.sectionTitles.view,
+      this.sectionTitles.world,
+      this.sectionTitles.people,
+      ...this.itemIcons,
+      ...this.itemCounts,
+    ];
+    for (const obj of always) obj.setVisible(open);
+    for (const b of [this.settingsClose, this.zoomOut, this.zoomIn]) b.setVisible(open);
+    for (const b of [
+      this.zoomLabel,
+      this.viewButton,
+      this.mapButton,
+      this.timeButton,
+      this.xmasButton,
+      this.playersButton,
+      this.exitButton,
+    ]) {
+      b.setVisible(open);
+    }
+    this.voiceButton.setVisible(open && voice);
+    this.chatButton.setVisible(open && chat);
+    this.sectionTitles.keys.setVisible(open && keyboard);
+    for (const { key, label } of this.controls) {
+      key.setVisible(open && keyboard);
+      label.setVisible(open && keyboard);
+    }
+    if (!open) return;
+
+    const pad = 16;
+    const gap = 8;
+    const panelW = Math.min(500, width - 24);
+    const innerW = panelW - pad * 2;
+    const button = (b: Button): Slot => ({
+      w: b.width,
+      h: b.height,
+      place: (x, y) => b.setPosition(x, y),
+    });
+    const round = (b: RoundButton): Slot => ({
+      w: b.size,
+      h: b.size,
+      place: (x, y) => b.setPosition(x, y),
+    });
+    const title = (t: Phaser.GameObjects.Text): Slot => ({
+      w: innerW,
+      h: 24,
+      place: (x, y) => t.setPosition(x, y + 4),
+    });
+    const player: Slot = {
+      w: innerW,
+      h: 66,
+      place: (x, y) => {
+        this.avatar.setPosition(x, y + 4);
+        this.playerName.setPosition(x + 60, y + 6);
+        this.statusText.setPosition(x + 60 + this.playerName.width + 10, y + 9);
+        let ix = x + 60;
+        this.itemIcons.forEach((icon, k) => {
+          icon.setPosition(ix - 4, y + 44);
+          const count = this.itemCounts[k];
+          count?.setPosition(ix + 22, y + 44);
+          ix += 22 + (count?.width ?? 0) + 20;
+        });
+      },
+    };
+    const rows: Slot[][] = [
+      [player],
+      [title(this.sectionTitles.view)],
+      [
+        round(this.zoomOut),
+        button(this.zoomLabel),
+        round(this.zoomIn),
+        button(this.viewButton),
+        button(this.mapButton),
+      ],
+      [title(this.sectionTitles.world)],
+      [button(this.timeButton), button(this.xmasButton)],
+      [title(this.sectionTitles.people)],
+      [
+        button(this.playersButton),
+        ...(voice ? [button(this.voiceButton)] : []),
+        ...(chat ? [button(this.chatButton)] : []),
+        button(this.exitButton),
+      ],
+    ];
+    if (keyboard) {
+      rows.push([title(this.sectionTitles.keys)]);
+      rows.push(
+        this.controls.map(({ key, label }) => ({
+          w: key.width + 6 + label.width + 10,
+          h: 30,
+          place: (x: number, y: number) => {
+            key.setPosition(x, y);
+            label.setPosition(x + key.width + 6, y + 12);
+          },
+        })),
+      );
+    }
+
+    // Flow each row's slots left to right, wrapping at the panel's inner width.
+    const flow = (apply: boolean, ox: number, oy: number): number => {
+      let y = 0;
+      for (const row of rows) {
+        let x = 0;
+        let lineH = 0;
+        for (const slot of row) {
+          if (x > 0 && x + slot.w > innerW) {
+            x = 0;
+            y += lineH + gap;
+            lineH = 0;
+          }
+          if (apply) slot.place(ox + x, oy + y);
+          x += slot.w + gap;
+          lineH = Math.max(lineH, slot.h);
+        }
+        y += lineH + gap;
+      }
+      return y - gap;
+    };
+    const headerH = 44;
+    const panelH = Math.min(height - 24, headerH + flow(false, 0, 0) + pad * 2);
+    const px = Math.round((width - panelW) / 2);
+    const py = Math.round(Math.max(12, (height - panelH) / 2));
+    this.settingsBackdrop.setSize(width, height);
+    this.settingsBg.setPosition(px, py).setSize(panelW, panelH);
+    this.settingsTitle.setPosition(px + pad, py + 14);
+    this.settingsClose.setPosition(px + panelW - pad - this.settingsClose.size, py + 10);
+    flow(true, px + pad, py + headerH + pad / 2);
+  }
 
   /** Shows text, shortening it with an ellipsis until it fits. */
   private fitText(text: Phaser.GameObjects.Text, full: string, maxWidth: number): void {
@@ -540,13 +756,16 @@ export class UIScene extends Phaser.Scene {
 
   private layoutPrompt(): void {
     const visible = this.promptText.text.length > 0 && !this.dialog.isOpen;
-    const w = 12 + this.promptKey.width + 10 + this.promptText.width + 18;
+    const touch = this.touch?.visible ?? false;
+    const key = touch ? this.promptTap : this.promptKey;
+    const w = 12 + key.width + 10 + this.promptText.width + 18;
     const x = Math.round((this.scale.width - w) / 2);
-    const above = this.touch?.visible ? this.touch.height + 24 : MARGIN + 44 + 12;
+    const above = touch && this.touch ? this.touch.height + 24 : MARGIN + 12;
     const y = this.scale.height - above - 48;
     this.promptBg.setPosition(x, y).setSize(w, 48).setVisible(visible);
-    this.promptKey.setPosition(x + 12, y + 8).setVisible(visible);
-    this.promptText.setPosition(x + 12 + this.promptKey.width + 10, y + 21).setVisible(visible);
+    this.promptKey.setPosition(x + 12, y + 8).setVisible(visible && !touch);
+    this.promptTap.setPosition(x + 12, y + 8).setVisible(visible && touch);
+    this.promptText.setPosition(x + 12 + key.width + 10, y + 21).setVisible(visible);
   }
 
   private layoutToast(): void {
