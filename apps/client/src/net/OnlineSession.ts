@@ -6,6 +6,11 @@ import {
   chatMessageSchema,
   CLIENT_MESSAGES,
   dialogMessageSchema,
+  emoteMessageSchema,
+  SOCIAL_CLIENT_MESSAGES,
+  SOCIAL_SERVER_MESSAGES,
+  type EmoteId,
+  type ItemId,
   inventoryMessageSchema,
   isPlayerGender,
   NET,
@@ -91,6 +96,9 @@ interface MutablePlayer extends Smoothed {
   reaction: Reaction | null;
   riding: boolean;
   driver: string | null;
+  look: number;
+  kudos: number;
+  hits: number;
 }
 
 const toReaction = (value: string): Reaction | null =>
@@ -224,6 +232,10 @@ export class OnlineSession implements WorldSession {
         const message = parse(trafficMessageSchema, payload, SERVER_MESSAGES.TRAFFIC);
         if (message) this.listener?.traffic(message);
       }),
+      room.onMessage(SOCIAL_SERVER_MESSAGES.EMOTE, (payload: unknown) => {
+        const message = parse(emoteMessageSchema, payload, SOCIAL_SERVER_MESSAGES.EMOTE);
+        if (message) this.listener?.emote(message.from, message.emote);
+      }),
       room.onMessage(SERVER_MESSAGES.RIDE_REQUEST, (payload: unknown) => {
         const message = parse(rideRequestMessageSchema, payload, SERVER_MESSAGES.RIDE_REQUEST);
         if (message) this.listener?.rideRequest(message.from, message.name.slice(0, 32));
@@ -269,6 +281,22 @@ export class OnlineSession implements WorldSession {
     this.send(CLIENT_MESSAGES.VOICE, { enabled });
   }
 
+  emote(emote: EmoteId): void {
+    this.send(SOCIAL_CLIENT_MESSAGES.EMOTE, { emote });
+  }
+
+  kudos(to: string): void {
+    this.send(SOCIAL_CLIENT_MESSAGES.KUDOS, { to });
+  }
+
+  gift(to: string, item: ItemId): void {
+    this.send(SOCIAL_CLIENT_MESSAGES.GIFT, { to, item });
+  }
+
+  report(to: string, reason: string): void {
+    this.send(SOCIAL_CLIENT_MESSAGES.REPORT, { to, reason: reason.slice(0, 200) });
+  }
+
   signal(to: string, kind: SignalKind, sdp?: string): void {
     this.send(CLIENT_MESSAGES.SIGNAL, { to, kind, ...(sdp === undefined ? {} : { sdp }) });
   }
@@ -296,6 +324,8 @@ export class OnlineSession implements WorldSession {
           reaction: toReaction(me.reaction),
           riding: me.riding,
           driver: me.driver === '' ? null : me.driver,
+          kudos: me.kudos,
+          hits: me.hits,
         }
       : undefined;
   }
@@ -417,6 +447,9 @@ export class OnlineSession implements WorldSession {
           reaction: null,
           riding: false,
           driver: null,
+          look: 0,
+          kudos: 0,
+          hits: 0,
         };
         this.players.set(id, p);
       }
@@ -427,6 +460,9 @@ export class OnlineSession implements WorldSession {
       p.reaction = toReaction(s.reaction);
       p.riding = s.riding;
       p.driver = s.driver === '' ? null : s.driver;
+      p.look = s.look;
+      p.kudos = s.kudos;
+      p.hits = s.hits;
     });
     for (const id of this.players.keys()) if (!seen.has(id)) this.players.delete(id);
   }

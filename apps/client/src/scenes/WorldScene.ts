@@ -22,14 +22,21 @@ import {
   setDoorOpen,
   stepPlayer,
   THROW,
-  throwRange,
   TRAFFIC,
-  TILE_SIZE,
   TIME_OF_DAY_LABELS,
   tileCentre,
-  tileOf,
   unit,
   VOICE,
+  CHAT,
+  EMOTES,
+  emoteOf,
+  isPartyTime,
+  makeRoomCode,
+  normalizeRoomCode,
+  SOCIAL,
+  visitSummary,
+  type EmoteId,
+  type VisitStats,
   type AreaDefinition,
   type CollisionGrid,
   type Direction,
@@ -47,16 +54,10 @@ import {
   type WorldContent,
   type WorldMapData,
 } from '@lifesim/shared';
-import {
-  AssetKeys,
-  FestiveFrame,
-  mapCacheKey,
-  playerTexture,
-  TILED_TILESET_NAME,
-} from '../config/assets';
+import { AssetKeys, mapCacheKey, TILED_TILESET_NAME } from '../config/assets';
 import { World3D } from '../city3d/World3D';
 import type { AimView } from '../city3d/WorldRenderer';
-import { Depth, entityDepth, SceneKeys } from '../config/constants';
+import { SceneKeys } from '../config/constants';
 import { GAME_SERVER_URL } from '../config/server';
 import type { ConnectionStatus, GameServices, PlayerMarker } from '../core/services';
 import { defaultZoomIndex, stepZoomIndex, ZOOM_LEVELS } from '../core/viewport';
@@ -65,21 +66,15 @@ import { InputPredictor } from '../net/InputPredictor';
 import { LocalSession, LOCAL_PLAYER_ID } from '../net/LocalSession';
 import { OnlineSession } from '../net/OnlineSession';
 import type { NpcLive, OtherPlayer, SessionListener, WorldSession } from '../net/WorldSession';
-import { Atmosphere } from '../systems/Atmosphere';
-import { ChristmasDecor } from '../systems/ChristmasDecor';
 import { InputController, type ZoomStep } from '../systems/InputController';
-import { InteractableViews } from '../systems/InteractableViews';
 import { ensureMinimapTexture } from '../systems/minimapTexture';
-import { NpcViews } from '../systems/NpcViews';
-import { PlaceMarkers } from '../systems/PlaceMarkers';
-import { NAME_OFFSET, RemotePlayerViews } from '../systems/RemotePlayerViews';
-import { RiderScooters2D, VehicleViews2D } from '../systems/VehicleViews2D';
 import { ChatBubbles } from '../systems/ChatBubbles';
 import { VoiceChat, type VoicePeerEvent } from '../net/VoiceChat';
-import { drawRoads } from '../systems/RoadRenderer';
-import { RoofFader } from '../systems/RoofFader';
 import { showForm } from '../ui/dom/FormDialog';
-import { COLORS, labelStyle, uiTextStyle } from '../ui/theme';
+import { showPhoto } from '../ui/dom/PhotoOverlay';
+import { inviteLink, shareText, showRoomInUrl, takeInviteParams } from '../ui/dom/share';
+import { OUTFITS_PER_GENDER } from '../city3d/characters';
+import { uiTextStyle } from '../ui/theme';
 
 const GENDER_LABELS = { male: 'Male', female: 'Female' } as const;
 
@@ -108,6 +103,8 @@ type Mode = 'explore' | 'dialog' | 'map';
 const WHEEL_ZOOM_COOLDOWN_MS = 150;
 
 const NO_KEYS: MoveInput = { up: false, down: false, left: false, right: false };
+/** One frame's move further than this (px) was a teleport, not exploring. */
+const TELEPORT_STEP_PX = 200;
 /** Bubble key for the local player's own chat lines. */
 const SELF = '@self'; // '@' never appears in session ids
 const VOICE_UPDATE_MS = 250;
@@ -127,7 +124,8 @@ export interface CustomWorldData {
   readonly returnTo: 'library' | 'editor';
 }
 
-export type WorldSceneData = { readonly areaId: string } | { readonly custom: CustomWorldData };
+export type WorldSceneData =
+  { readonly areaId: string; readonly quickJoin?: boolean } | { readonly custom: CustomWorldData };
 
 interface WorldSource {
   readonly name: string;
@@ -144,12 +142,8 @@ const CUSTOM_MINIMAP_KEY = 'custom-minimap:play';
 
 const EXIT_LABELS = { area: 'Areas', library: 'My maps', editor: 'Editor' } as const;
 
-const LAYERS = [
-  { name: 'ground', depth: Depth.GROUND, optional: false },
-  { name: 'decor', depth: Depth.DECOR, optional: false },
-  { name: 'roofs', depth: Depth.ROOFS, optional: true },
-  { name: 'above', depth: Depth.ABOVE, optional: false },
-] as const;
+/** Tile layers every map must have (the 3D world is built from them; `roofs` is optional). */
+const REQUIRED_LAYERS = ['ground', 'decor', 'above'] as const;
 
 /** A person the player could talk to right now. */
 interface PersonTarget {
@@ -191,11 +185,6 @@ export class WorldScene extends Phaser.Scene {
   private controls: InputController | undefined;
   private session: WorldSession | undefined;
   private predictor = new InputPredictor();
-  private views: InteractableViews | undefined;
-  private npcViews: NpcViews | undefined;
-  private remoteViews: RemotePlayerViews | undefined;
-  private vehicles2d: VehicleViews2D | undefined;
-  private riders2d: RiderScooters2D | undefined;
   /** The world is attached and running. */
   private ready = false;
   /** The connection was lost; any key returns to the area list. */
@@ -212,16 +201,18 @@ export class WorldScene extends Phaser.Scene {
   private rideRequestOpen = false;
   private lastPrompt: string | null = null;
   private minimapKey: string | null = null;
-  private markers: PlaceMarkers | undefined;
   private mapData: WorldMapData | undefined;
   private doors = new Map<number, DoorInteractable>();
   private zoomIndex = 0;
   private userZoomed = false;
   private lastWheelZoomAt = 0;
   private lastView = '';
-  private roofFader: RoofFader | undefined;
-  /** The 3D world (null until loaded, or when 3D isn't available). */
+  /** The 3D world (null until loaded, or when it couldn't be built). */
   private world: World3D | null = null;
+  /** Resolves once the 3D world is built (null: it couldn't be). */
+  private worldLoading: Promise<World3D | null> | null = null;
+  /** Shown while the 3D world is being built. */
+  private loadingText: Phaser.GameObjects.Text | undefined;
   /** Direction the player last walked (world), for the follow camera. */
   private aim: Vec2 | null = null;
   /** The throw stick (touch): undefined when not held; null while back in the middle. */
@@ -233,19 +224,17 @@ export class WorldScene extends Phaser.Scene {
   private canThrow = false;
   /** The player keeps facing where they threw for a moment. */
   private throwHeading: { heading: number; until: number } | null = null;
-  private aimGraphics: Phaser.GameObjects.Graphics | undefined;
   private cameraModeKey = '';
   /** Hit by an apple: no walking until then (scene time, ms). */
   private stunnedUntil = 0;
   /** Apples this player threw that are still in flight. */
   private readonly ownApples = new Set<number>();
-  private lastTileKey = '';
   /** Person the player asked to talk to (until their answer arrives). */
   private pendingTalk: number | null = null;
   /** Person the player is talking to while the dialog is open. */
   private talkingTo: number | null = null;
-  private atmosphere: Atmosphere | undefined;
-  private decor: ChristmasDecor | undefined;
+  /** The Christmas decorations' tiles are blocked (while Christmas is on). */
+  private christmasBlocked = false;
   private env: Environment | null = null;
   private clockMinute: number | null = null;
   private items: Partial<Record<ItemId, number>> = {};
@@ -260,8 +249,21 @@ export class WorldScene extends Phaser.Scene {
   private readonly voiceNudgedAt = new Map<string, number>();
   private readonly voiceFailedToldAt = new Map<string, number>();
   private sincePlayersUpdate = 0;
-  private selfTag: Phaser.GameObjects.Text | undefined;
   private publishedPeers = 0;
+  /** Emotes over heads: speaker key → emoji and when it goes. */
+  private readonly emotes = new Map<string, { emoji: string; until: number }>();
+  /** Private party room code (null: the public area). */
+  private roomCode: string | null = null;
+  /** A friend to spawn next to (from an invite link), used once. */
+  private near: string | null = null;
+  /** What you did this visit, for the summary card when you leave. */
+  private stats = { startedAt: 0, distancePx: 0, applesThrown: 0, rides: 0, emotes: 0 };
+  private readonly met = new Set<string>();
+  private lastPosition: Vec2 | null = null;
+  private partyOn = false;
+  private wasRiding = false;
+  /** Join without the form (switching rooms as the same person). */
+  private quickJoin = false;
   /** Bumped on every (re)start, so a connection finishing late can't attach to a newer visit. */
   private generation = 0;
 
@@ -269,7 +271,9 @@ export class WorldScene extends Phaser.Scene {
     super({ key: SceneKeys.WORLD });
   }
 
-  init(data: Partial<{ areaId: unknown; custom: CustomWorldData }>): void {
+  init(data: Partial<{ areaId: unknown; custom: CustomWorldData; quickJoin: unknown }>): void {
+    // Switching private rooms keeps who you are: no join form.
+    this.quickJoin = data.quickJoin === true && this.services.profile.gender !== null;
     this.source = undefined;
     if (data.custom) {
       const { custom } = data;
@@ -296,21 +300,24 @@ export class WorldScene extends Phaser.Scene {
     this.loadFailed = false;
     this.ready = false;
     this.lost = false;
-    this.markers = undefined;
     this.mapData = undefined;
     // Objects from a previous visit were destroyed with the scene.
     this.session = undefined;
-    this.views = undefined;
-    this.atmosphere = undefined;
     this.world = null;
+    this.worldLoading = null;
+    this.loadingText = undefined;
     this.aim = null;
     this.stunnedUntil = 0;
     this.ownApples.clear();
-    this.decor = undefined;
-    this.npcViews = undefined;
-    this.remoteViews = undefined;
-    this.vehicles2d = undefined;
-    this.riders2d = undefined;
+    this.christmasBlocked = false;
+    this.emotes.clear();
+    this.met.clear();
+    this.lastPosition = null;
+    this.partyOn = false;
+    this.stats = { startedAt: 0, distancePx: 0, applesThrown: 0, rides: 0, emotes: 0 };
+    const invite = takeInviteParams();
+    this.roomCode = invite.room === null ? null : normalizeRoomCode(invite.room);
+    this.near = invite.near;
     this.env = null;
     this.clockMinute = null;
     this.items = {};
@@ -394,39 +401,21 @@ export class WorldScene extends Phaser.Scene {
       this.showError(`${source.name} could not be opened.\n\nThe map file is invalid.`);
       return;
     }
-    const { map, tileset, roofs } = built;
-    drawRoads(this, roads, Depth.ROADS);
+    const { map, tileset } = built;
     this.grid = createCollisionGrid(mapData);
     this.mapData = mapData;
     this.doors = new Map(
       mapData.interactables.flatMap((it) => (it.kind === 'door' ? [[it.id, it] as const] : [])),
     );
-    this.markers = new PlaceMarkers(this, mapData.interactables);
-    this.player = new Player(this, mapData.spawn, AssetKeys.PLAYER);
-    this.selfTag = this.add
-      .text(
-        0,
-        0,
-        '',
-        labelStyle({
-          fontSize: '12px',
-          color: COLORS.ink,
-          backgroundColor: '#ffcf40e6',
-          padding: { x: 5, y: 2 },
-        }),
-      )
-      .setOrigin(0.5, 1)
-      .setScale(1 / (ZOOM_LEVELS[this.zoomIndex] ?? 1))
-      .setVisible(false);
+    // Nobody is placed in the world until they have said who they are.
+    this.player = new Player(mapData.spawn);
     this.sincePlayersUpdate = PLAYERS_UPDATE_MS;
-    this.aimGraphics = this.add.graphics().setDepth(Depth.HIGHLIGHT);
     this.stickAim = undefined;
     this.keyAim = null;
     this.currentAim = null;
     this.throwHeading = null;
     this.cameraModeKey = '';
     this.predictor = new InputPredictor();
-    this.atmosphere = new Atmosphere(this, map, tileset);
     this.mode = 'explore';
     this.currentTarget = undefined;
     this.currentNpc = undefined;
@@ -434,13 +423,6 @@ export class WorldScene extends Phaser.Scene {
     this.talkingTo = null;
     this.lastPrompt = null;
     this.lastView = '';
-    const atmosphere = this.atmosphere;
-    this.roofFader = roofs
-      ? new RoofFader(this, roofs, (tiles) => {
-          atmosphere.setFadedTiles(tiles);
-        })
-      : undefined;
-    this.lastTileKey = '';
     this.minimapKey = source.minimapKey;
     try {
       ensureMinimapTexture(this, this.minimapKey, map, tileset, roads);
@@ -450,12 +432,10 @@ export class WorldScene extends Phaser.Scene {
       this.minimapKey = null;
     }
 
-    this.setupCamera();
+    this.setupZoom();
     this.subscribe();
     this.scene.launch(SceneKeys.UI);
-    void this.loadWorld3d(source, map, tileset, mapData, roads);
-    // Nobody is placed in the world until they have said who they are.
-    this.player.sprite.setVisible(false);
+    this.worldLoading = this.loadWorld3d(source, map, tileset, mapData, roads);
     void this.join(source, { map: mapData, roads });
   }
 
@@ -464,7 +444,7 @@ export class WorldScene extends Phaser.Scene {
     const generation = this.generation;
     const { profile } = this.services;
     let message = `Who are you in ${source.name}?`;
-    for (;;) {
+    while (!this.quickJoin) {
       const result = await showForm(this.game, {
         title: `Join ${source.name}`,
         message,
@@ -486,6 +466,19 @@ export class WorldScene extends Phaser.Scene {
             required: true,
             options: PLAYER_GENDERS.map((g) => ({ value: g, label: GENDER_LABELS[g] })),
           },
+          {
+            kind: 'select',
+            name: 'look',
+            label: 'Outfit',
+            value: String(profile.look),
+            options: [
+              { value: '0', label: 'Surprise me' },
+              ...Array.from({ length: Math.max(...Object.values(OUTFITS_PER_GENDER)) }, (_, i) => ({
+                value: String(i + 1),
+                label: `Outfit ${String(i + 1)}`,
+              })),
+            ],
+          },
         ],
         submitLabel: 'Join',
         cancelLabel: 'Back',
@@ -505,10 +498,13 @@ export class WorldScene extends Phaser.Scene {
         continue;
       }
       profile.setGender(gender);
+      profile.setLook(Number(result.values.look) || 0);
       break;
     }
-    this.player.setLook(playerTexture(profile.gender ?? 'male'));
-    this.player.sprite.setVisible(true);
+    // The 3D world is built while the player fills in the form; wait for it if it isn't yet.
+    const world = await this.worldLoading;
+    if (generation !== this.generation || !this.sys.isActive() || !world) return;
+    this.player.visible = true;
     if (source.area) {
       await this.connect(source.area, content);
     } else {
@@ -531,7 +527,6 @@ export class WorldScene extends Phaser.Scene {
     }
     const turn = controls.readTurn();
     if (turn !== 0) this.world?.orbit((turn * 2.2 * deltaMs) / 1000, 0);
-    if (controls.consumeBuildings()) this.toggle3d();
     if (this.lost) {
       if (controls.consumeInteract() || controls.consumeCancel()) this.changeArea();
       return;
@@ -556,6 +551,10 @@ export class WorldScene extends Phaser.Scene {
     const chatPressed = controls.consumeChat();
     if (chatPressed && this.mode === 'explore') this.openChat();
     if (controls.consumeVoice()) this.toggleVoice();
+    const emoteKey = controls.consumeEmote();
+    const emote = emoteKey === null ? undefined : EMOTES[emoteKey];
+    if (emote && this.mode !== 'dialog') this.sendEmote(emote.id);
+    if (controls.consumePhoto()) this.takePhoto();
 
     // Knocked about by an apple: no walking or throwing until they're back on their feet.
     const stunned =
@@ -581,6 +580,7 @@ export class WorldScene extends Phaser.Scene {
     const riding = before?.riding ?? false;
     const passenger = (before?.driver ?? null) !== null;
     if (controls.consumeRide() && this.mode === 'explore') this.toggleRide(session);
+    this.trackVisit(session);
     this.player.setRiding(riding);
     this.publishRide(riding, passenger);
 
@@ -594,7 +594,6 @@ export class WorldScene extends Phaser.Scene {
     // The default camera swings round behind the player as they walk forwards.
     this.world?.follow(walking ? this.aim : null, deltaMs / 1000);
     this.publishCameraMode();
-    this.drawAim2d();
     const frames = this.predictor.frames(input, deltaMs, move.dir);
     this.player.applyFrames(frames, this.grid);
     session.sendInputs(frames);
@@ -607,19 +606,6 @@ export class WorldScene extends Phaser.Scene {
       if (corrected) this.player.correct(corrected);
     }
 
-    this.npcViews?.update(this.player.position);
-    this.markers?.update(this.player.position);
-    this.remoteViews?.update(session.others());
-    this.vehicles2d?.update(
-      deltaMs / 1000,
-      session.vehicles,
-      (id) => session.vehicle(id),
-      this.player.position,
-      !(this.world?.isEnabled ?? false),
-    );
-    this.updateRiders2d(session);
-    this.updateSelfTag();
-    this.atmosphere?.update(this.player.position);
     this.updateChatAndVoice(session, deltaMs);
 
     if (this.mode === 'map') {
@@ -647,18 +633,22 @@ export class WorldScene extends Phaser.Scene {
     this.publishView();
   }
 
-  /** Builds the 3D world in the background; the 2D map shows until it is ready. */
+  /** Builds the 3D world (behind the join form); says so on screen, or why it failed. */
   private async loadWorld3d(
     source: WorldSource,
     map: Phaser.Tilemaps.Tilemap,
     tileset: Phaser.Tilemaps.Tileset,
     mapData: WorldMapData,
     roads: readonly RoadPath[],
-  ): Promise<void> {
+  ): Promise<World3D | null> {
     const generation = this.generation;
     const cached: unknown = this.cache.tilemap.get(source.mapKey);
     const json =
       typeof cached === 'object' && cached !== null && 'data' in cached ? cached.data : undefined;
+    const { width, height } = this.scale;
+    this.loadingText = this.add
+      .text(width / 2, height / 2, `Building ${source.name} in 3D…`, uiTextStyle())
+      .setOrigin(0.5);
     const world = await World3D.create({
       scene: this,
       map,
@@ -668,40 +658,33 @@ export class WorldScene extends Phaser.Scene {
       roads,
       isCurrent: () => generation === this.generation && this.sys.isActive(),
     });
-    if (!world) return;
+    if (generation !== this.generation || !this.sys.isActive()) return null;
+    this.loadingText.destroy();
+    this.loadingText = undefined;
+    if (!world) {
+      this.showError(
+        `${source.name} could not be shown in 3D.\n\n` +
+          'This game needs WebGL: try another browser or turn on hardware acceleration.',
+      );
+      return null;
+    }
     this.world = world;
     world.setZoom(ZOOM_LEVELS[this.zoomIndex] ?? 1);
     this.resetCamera();
     const session = this.session;
     if (session) world.renderers.setCelebrations(session.festival, session.christmas);
-    this.apply3dMode();
-  }
-
-  private toggle3d(): void {
-    const { bus } = this.services;
-    if (!this.world) {
-      bus.emit('toast', { text: '3D view is not available here' });
-      return;
-    }
-    const on = this.world.toggle();
-    this.apply3dMode();
-    bus.emit('toast', { text: on ? '3D view' : 'Classic 2D view' });
-  }
-
-  private apply3dMode(): void {
-    // Back in 2D: let the roof fader catch up with where the player is.
-    if (!this.world?.isEnabled) this.lastTileKey = '';
+    return world;
   }
 
   /** Feeds the 3D world what happens this frame (it renders behind the HUD). */
   private render3d(deltaMs: number): void {
     const world = this.world;
-    if (!world?.isEnabled) return;
+    if (!world) return;
     const session = this.session;
     const position = this.player.position;
     world.frame(deltaMs / 1000, {
       focus: position,
-      self: this.player.sprite.visible
+      self: this.player.visible
         ? {
             key: this.selfKey(),
             x: position.x,
@@ -714,6 +697,9 @@ export class WorldScene extends Phaser.Scene {
             heading: this.selfHeading(),
             riding: session?.self()?.riding ?? false,
             driver: session?.self()?.driver ?? null,
+            look: this.services.profile.look,
+            kudos: session?.self()?.kudos ?? 0,
+            hits: session?.self()?.hits ?? 0,
           }
         : null,
       others: session ? [...session.others()] : [],
@@ -723,6 +709,8 @@ export class WorldScene extends Phaser.Scene {
       isCollected: (id) => session?.isCollected(id) ?? false,
       target: this.currentNpc?.position ?? this.currentTarget?.position ?? null,
       chat: this.bubbles?.lines() ?? NO_LINES,
+      emotes: this.emoteLines(),
+      party: this.partyOn,
       env: this.env,
       aim: this.currentAim,
       vehicles: {
@@ -784,10 +772,7 @@ export class WorldScene extends Phaser.Scene {
   private mouseAim(): Vec2 | null {
     const pointer = this.input.activePointer;
     if (pointer.wasTouch) return null;
-    const world = this.world;
-    const ground = world?.isEnabled
-      ? world.groundAt(pointer.x, pointer.y)
-      : this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const ground = this.world?.groundAt(pointer.x, pointer.y);
     if (!ground) return null;
     const me = this.player.position;
     const dx = ground.x - me.x;
@@ -817,42 +802,10 @@ export class WorldScene extends Phaser.Scene {
     return thrown && this.time.now < thrown.until ? thrown.heading : null;
   }
 
-  /** The aiming arrow in the 2D view (the 3D view draws its own). */
-  private drawAim2d(): void {
-    const g = this.aimGraphics;
-    if (!g) return;
-    g.clear();
-    const aim = this.currentAim;
-    if (!aim || this.world?.isEnabled) return;
-    const me = this.player.position;
-    const length = throwRange(aim.power);
-    const color = aim.power < 0.45 ? 0xffd32a : aim.power < 0.8 ? 0xff8c1a : 0xff3b2f;
-    const zoom = ZOOM_LEVELS[this.zoomIndex] ?? 1;
-    const head = 14 / Math.sqrt(zoom);
-    const ex = me.x + aim.x * length;
-    const ey = me.y + aim.y * length;
-    const bx = ex - aim.x * head;
-    const by = ey - aim.y * head;
-    g.lineStyle(4 / Math.sqrt(zoom), color, 0.9).lineBetween(
-      me.x + aim.x * 10,
-      me.y + aim.y * 10,
-      bx,
-      by,
-    );
-    g.fillStyle(color, 0.95).fillTriangle(
-      ex,
-      ey,
-      bx - aim.y * head * 0.7,
-      by + aim.x * head * 0.7,
-      bx + aim.y * head * 0.7,
-      by - aim.x * head * 0.7,
-    );
-  }
-
   /** Tells the HUD whether to show the camera button, and if the camera follows by itself. */
   private publishCameraMode(): void {
     const world = this.world;
-    const available = world?.isEnabled ?? false;
+    const available = world !== null;
     const following = world?.isFollowing ?? true;
     const key = `${String(available)}|${String(following)}`;
     if (key === this.cameraModeKey) return;
@@ -871,27 +824,6 @@ export class WorldScene extends Phaser.Scene {
     if (!me) return;
     if (me.driver !== null) session.ride(false);
     else session.ride(!me.riding);
-  }
-
-  /** Scooters under the riders in the 2D view (the 3D view draws its own). */
-  private updateRiders2d(session: WorldSession): void {
-    const riders: { id: string; x: number; y: number; facing: string; color: number }[] = [];
-    const me = session.self();
-    if (me?.riding && me.driver === null && this.player.sprite.visible) {
-      const { x, y } = this.player.position;
-      riders.push({ id: 'self', x, y, facing: this.player.facing, color: 1 });
-    }
-    for (const p of session.others()) {
-      if (!p.riding || p.driver !== null) continue;
-      riders.push({
-        id: p.id,
-        x: p.position.x,
-        y: p.position.y,
-        facing: p.facing,
-        color: p.id.charCodeAt(0),
-      });
-    }
-    this.riders2d?.update(riders, !(this.world?.isEnabled ?? false));
   }
 
   /** Tells the HUD whether you're riding (for the Ride button). */
@@ -938,7 +870,10 @@ export class WorldScene extends Phaser.Scene {
     this.world?.renderers.onApple(event, self);
     const { bus } = this.services;
     if (event.type === 'thrown') {
-      if (event.by === self) this.ownApples.add(event.id);
+      if (event.by === self) {
+        this.ownApples.add(event.id);
+        this.stats.applesThrown++;
+      }
       return;
     }
     if (event.type === 'landed') {
@@ -972,7 +907,11 @@ export class WorldScene extends Phaser.Scene {
         areaId: area.id,
         name: profile.name,
         gender: profile.gender ?? 'male',
+        room: this.roomCode ?? '',
+        look: profile.look,
+        ...(this.near === null ? {} : { near: this.near }),
       });
+      this.near = null;
     } catch (error: unknown) {
       console.warn('Playing offline: could not join the game server', error);
       session = this.offlineSession(content);
@@ -992,38 +931,18 @@ export class WorldScene extends Phaser.Scene {
 
   /** Builds everything that depends on the world's state, then starts playing. */
   private attach(session: WorldSession): void {
-    const mapData = this.mapData;
-    const atmosphere = this.atmosphere;
-    if (!mapData || !atmosphere) return;
+    if (!this.mapData) return;
     this.session = session;
-    this.decor = new ChristmasDecor(this, session.christmas, this.grid, atmosphere);
     session.start(this.listener());
     // The street festival is always on: its stalls block their tiles (for prediction too).
     for (const stall of session.festival.stalls) {
       this.grid.setDynamicBlocked(stall.x, stall.y, true);
-      const bottom = (stall.y + 1) * TILE_SIZE;
-      this.add
-        .image((stall.x + 0.5) * TILE_SIZE, bottom, AssetKeys.FESTIVE, FestiveFrame.CAKE_STALL)
-        .setOrigin(0.5, 1)
-        .setDepth(entityDepth(bottom - 1));
     }
     this.world?.renderers.setCelebrations(session.festival, session.christmas);
     for (const door of this.doors.values()) {
       setDoorOpen(this.grid, door, session.isDoorOpen(door.id));
     }
-    this.views = new InteractableViews(
-      this,
-      mapData.interactables.filter((it) => it.kind !== 'item' || !session.isCollected(it.id)),
-      (id) => session.isDoorOpen(id),
-    );
-    this.npcViews =
-      session.people.length > 0
-        ? new NpcViews(this, session.people, (id) => session.npc(id))
-        : undefined;
-    this.remoteViews = new RemotePlayerViews(this);
-    this.vehicles2d = new VehicleViews2D(this);
-    this.riders2d = new RiderScooters2D(this);
-    this.bubbles = new ChatBubbles(this);
+    this.bubbles = new ChatBubbles();
     if (session.voice) {
       this.voice = new VoiceChat(
         session.voice,
@@ -1039,10 +958,6 @@ export class WorldScene extends Phaser.Scene {
         },
       );
     }
-    const zoom = ZOOM_LEVELS[this.zoomIndex] ?? 1;
-    this.npcViews?.setZoom(zoom);
-    this.remoteViews.setZoom(zoom);
-    this.bubbles.setZoom(zoom);
     const self = session.self();
     if (self) this.player.correct({ x: self.x, y: self.y });
     this.ready = true;
@@ -1057,7 +972,6 @@ export class WorldScene extends Phaser.Scene {
         this.player.idle();
         this.talkingTo = this.pendingTalk;
         this.pendingTalk = null;
-        this.npcViews?.setHighlight(undefined);
         bus.emit('dialog-opened', message);
       },
       toast: (text) => {
@@ -1071,11 +985,9 @@ export class WorldScene extends Phaser.Scene {
       door: (id, open) => {
         const door = this.doors.get(id);
         if (door) setDoorOpen(this.grid, door, open);
-        this.views?.refreshDoor(id);
         this.updateTarget(true);
       },
-      collected: (id) => {
-        this.views?.removeItem(id);
+      collected: () => {
         this.updateTarget(true);
       },
       environment: (env, clockMinute) => {
@@ -1105,6 +1017,12 @@ export class WorldScene extends Phaser.Scene {
       },
       traffic: (event) => {
         this.onTraffic(event);
+      },
+      emote: (from, emote) => {
+        this.showEmote(
+          from === this.session?.selfId || from === LOCAL_PLAYER_ID ? SELF : from,
+          emote,
+        );
       },
       rideRequest: (from, name) => {
         bus.emit('ride-request', { from, name });
@@ -1188,6 +1106,30 @@ export class WorldScene extends Phaser.Scene {
         if (this.ready) this.session?.chat(text, to ?? undefined);
       }),
       bus.on('mute-toggle-requested', ({ id, name }) => {
+        this.toggleMute(id, name);
+      }),
+      bus.on('emote-requested', ({ emote }) => {
+        this.sendEmote(emote);
+      }),
+      bus.on('photo-requested', () => {
+        this.takePhoto();
+      }),
+      bus.on('invite-requested', () => {
+        this.invite();
+      }),
+      bus.on('room-requested', ({ mode }) => {
+        this.switchRoom(mode);
+      }),
+      bus.on('kudos-requested', ({ id }) => {
+        if (this.ready) this.session?.kudos(id);
+      }),
+      bus.on('gift-requested', ({ id, item }) => {
+        if (this.ready) this.session?.gift(id, item);
+      }),
+      bus.on('report-requested', ({ id, name }) => {
+        void this.reportPlayer(id, name);
+      }),
+      bus.on('block-toggle-requested', ({ id, name }) => {
         this.toggleMute(id, name);
       }),
       bus.on('voice-toggle-requested', () => {
@@ -1275,8 +1217,7 @@ export class WorldScene extends Phaser.Scene {
     const previous = this.env;
     this.env = env;
     this.clockMinute = clockMinute;
-    this.atmosphere?.setTimeOfDay(env.timeOfDay);
-    this.decor?.setEnabled(env.christmas);
+    this.setChristmasBlocked(env.christmas);
     this.updateTarget(true);
     const { bus } = this.services;
     bus.emit('world-environment', { env, clockMinute });
@@ -1293,6 +1234,14 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
+  /** The big Christmas tree and cake stall block their tiles only while Christmas is on. */
+  private setChristmasBlocked(blocked: boolean): void {
+    const plan = this.session?.christmas;
+    if (!plan || blocked === this.christmasBlocked) return;
+    this.christmasBlocked = blocked;
+    for (const p of plan.blocked) this.grid.setDynamicBlocked(p.x, p.y, blocked);
+  }
+
   private applyZoomStep(step: ZoomStep): void {
     if (step === 0) {
       this.userZoomed = false;
@@ -1307,38 +1256,209 @@ export class WorldScene extends Phaser.Scene {
 
   private applyZoom(): void {
     const zoom = ZOOM_LEVELS[this.zoomIndex] ?? 1;
-    this.cameras.main.setZoom(zoom);
     this.world?.setZoom(zoom);
-    this.markers?.setZoom(zoom);
-    this.npcViews?.setZoom(zoom);
-    this.remoteViews?.setZoom(zoom);
-    this.selfTag?.setScale(1 / zoom);
-    this.bubbles?.setZoom(zoom);
     this.services.bus.emit('zoom-changed', { zoom });
   }
 
-  /** Sends player + camera view to the UI (minimap) when they change. */
+  /**
+   * Sends the player and the area around them (the screen's size at the current zoom, as on
+   * the HUD's maps) to the UI when they change.
+   */
   private publishView(force = false): void {
-    const tile = tileOf(this.player.position);
-    const tileKey = `${tile.x},${tile.y}`;
-    if (tileKey !== this.lastTileKey) {
-      this.lastTileKey = tileKey;
-      if (!this.world?.isEnabled) this.roofFader?.update(tile.x, tile.y);
-    }
-    const view = this.cameras.main.worldView;
     const { x, y } = this.player.position;
+    const zoom = ZOOM_LEVELS[this.zoomIndex] ?? 1;
+    const { widthPx, heightPx } = this.grid;
+    const width = Math.min(widthPx, this.scale.width / zoom);
+    const height = Math.min(heightPx, this.scale.height / zoom);
+    const view = {
+      x: Phaser.Math.Clamp(x - width / 2, 0, widthPx - width),
+      y: Phaser.Math.Clamp(y - height / 2, 0, heightPx - height),
+      width,
+      height,
+    };
     const key = [x, y, view.x, view.y, view.width, view.height].map(Math.round).join(',');
     if (!force && key === this.lastView) return;
     this.lastView = key;
     this.services.bus.emit('view-changed', {
       player: { x, y },
-      view: { x: view.x, y: view.y, width: view.width, height: view.height },
-      worldWidth: this.grid.widthPx,
-      worldHeight: this.grid.heightPx,
+      view,
+      worldWidth: widthPx,
+      worldHeight: heightPx,
+    });
+  }
+
+  /** Emotes still showing, as the renderer wants them (expired ones are dropped). */
+  private emoteLines(): ReadonlyMap<string, string> {
+    const now = this.time.now;
+    const out = new Map<string, string>();
+    for (const [key, e] of this.emotes) {
+      if (now >= e.until) this.emotes.delete(key);
+      else out.set(key, e.emoji);
+    }
+    return out;
+  }
+
+  private showEmote(key: string, emote: EmoteId): void {
+    this.emotes.set(key, { emoji: emoteOf(emote).emoji, until: this.time.now + SOCIAL.EMOTE_MS });
+  }
+
+  private sendEmote(emote: EmoteId): void {
+    const session = this.session;
+    if (!this.ready || !session) return;
+    this.stats.emotes++;
+    session.emote(emote);
+  }
+
+  /** Photo mode: the 3D world as it is on screen, captioned, to share or save. */
+  private takePhoto(): void {
+    const shot = this.world?.renderers.snapshot();
+    if (!shot) {
+      this.services.bus.emit('toast', { text: 'The camera is not ready yet.' });
+      return;
+    }
+    const where = this.source?.name ?? 'LifeSim';
+    const date = new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    void showPhoto(shot, `${this.services.profile.name} in ${where} · ${date}`);
+  }
+
+  /** Shares a link that brings friends to this area (and private room), next to you. */
+  private invite(): void {
+    const area = this.source?.area;
+    const { bus, profile } = this.services;
+    if (!area) {
+      bus.emit('toast', { text: 'Invites work in the shared areas, not in your own maps.' });
+      return;
+    }
+    const url = inviteLink(area.id, this.roomCode, profile.name);
+    const text = this.roomCode
+      ? `Join my private party in ${area.name} on LifeSim! Room ${this.roomCode}.`
+      : `Come hang out with me in ${area.name} on LifeSim!`;
+    void shareText('LifeSim', text, url).then((outcome) => {
+      if (outcome === 'copied')
+        bus.emit('toast', { text: 'Invite link copied: paste it to your friends' });
+      else if (outcome === 'opened') bus.emit('toast', { text: 'Send the invite on WhatsApp' });
+      else if (outcome === 'failed') bus.emit('toast', { text: 'Invite not sent' });
+    });
+  }
+
+  /** Starts a private party room (a fresh copy of this area for you and your friends), or leaves it. */
+  private switchRoom(mode: 'new' | 'leave'): void {
+    const area = this.source?.area;
+    if (!area) {
+      this.services.bus.emit('toast', { text: 'Private rooms work in the shared areas.' });
+      return;
+    }
+    const code = mode === 'new' ? makeRoomCode() : null;
+    showRoomInUrl(area.id, code);
+    // Restart the visit in the other room (the URL now says which one), as the same person.
+    this.scene.stop(SceneKeys.UI);
+    this.scene.restart({ areaId: area.id, quickJoin: true });
+    if (code) {
+      this.services.bus.emit('toast', {
+        text: `Private room ${code}: invite friends with 📨`,
+      });
+    }
+  }
+
+  /** Asks why, then reports a player to the moderators; they are also muted for you. */
+  private async reportPlayer(id: string, name: string): Promise<void> {
+    const session = this.session;
+    if (!session?.online) return;
+    const result = await showForm(this.game, {
+      title: `Report ${name}`,
+      message: 'Tell the moderators what happened. They are also muted for you.',
+      fields: [
+        {
+          kind: 'select',
+          name: 'reason',
+          label: 'Reason',
+          value: 'harassment',
+          options: [
+            { value: 'harassment', label: 'Harassment or bullying' },
+            { value: 'hate', label: 'Hate speech' },
+            { value: 'spam', label: 'Spam' },
+            { value: 'inappropriate', label: 'Inappropriate name or content' },
+            { value: 'cheating', label: 'Cheating' },
+            { value: 'other', label: 'Something else' },
+          ],
+        },
+        { kind: 'text', name: 'details', label: 'Details (optional)', value: '', maxLength: 120 },
+      ],
+      submitLabel: 'Report',
+      cancelLabel: 'Cancel',
+    });
+    if (result?.action !== 'submit' || this.session !== session) return;
+    const details = String(result.values.details).trim();
+    const reason = `${String(result.values.reason)}${details ? `: ${details}` : ''}`;
+    session.report(id, reason);
+    if (!this.muted.has(id)) this.toggleMute(id, name);
+  }
+
+  /** Distance walked, rides taken and players met, and the hourly street party. */
+  private trackVisit(session: WorldSession): void {
+    if (this.stats.startedAt === 0) this.stats.startedAt = this.time.now;
+    const here = this.player.position;
+    const last = this.lastPosition;
+    // Teleports don't count as exploring.
+    if (last) {
+      const step = Math.hypot(here.x - last.x, here.y - last.y);
+      if (step < TELEPORT_STEP_PX) this.stats.distancePx += step;
+    }
+    this.lastPosition = { x: here.x, y: here.y };
+    const riding = session.self()?.riding ?? false;
+    if (riding && !this.wasRiding) this.stats.rides++;
+    this.wasRiding = riding;
+    for (const p of session.others()) {
+      if (Math.hypot(p.position.x - here.x, p.position.y - here.y) <= CHAT.RANGE_PX)
+        this.met.add(p.id);
+    }
+    const party = this.clockMinute !== null && isPartyTime(this.clockMinute);
+    if (party !== this.partyOn) {
+      this.partyOn = party;
+      if (party) {
+        this.services.bus.emit('toast', {
+          text: '🎉 Street party! Fireworks for 5 minutes: dance with 💃 (key 4)',
+        });
+      }
+    }
+  }
+
+  /** The visit summary card (when leaving an area): what you did, to share. */
+  private showSummary(): void {
+    const session = this.session;
+    const source = this.source;
+    if (!session || !source || this.stats.startedAt === 0) return;
+    const stats: VisitStats = {
+      seconds: (this.time.now - this.stats.startedAt) / 1000,
+      distancePx: this.stats.distancePx,
+      playersMet: this.met.size,
+      applesThrown: this.stats.applesThrown,
+      hits: session.self()?.hits ?? 0,
+      rides: this.stats.rides,
+      emotes: this.stats.emotes,
+      kudos: session.self()?.kudos ?? 0,
+    };
+    this.stats.startedAt = 0;
+    const lines = visitSummary(source.name, stats);
+    const area = source.area;
+    void showForm(this.game, {
+      title: 'Your visit',
+      message: lines.join('\n'),
+      fields: [],
+      submitLabel: area ? 'Share' : 'Done',
+      cancelLabel: 'Close',
+    }).then((result) => {
+      if (result?.action !== 'submit' || !area) return;
+      void shareText(
+        'LifeSim',
+        `My LifeSim visit: ${lines.join(' · ')}. Come play!`,
+        inviteLink(area.id, null, this.services.profile.name),
+      );
     });
   }
 
   private changeArea(): void {
+    this.showSummary();
     this.scene.stop(SceneKeys.UI);
     const returnTo = this.source?.custom?.returnTo;
     if (returnTo === 'editor') {
@@ -1385,37 +1505,30 @@ export class WorldScene extends Phaser.Scene {
       .setOrigin(0.5);
   }
 
+  /**
+   * Loads the map's tiles as data (the 3D world and the minimap are built from them) and checks
+   * it has the game's tileset and layers.
+   */
   private buildTilemap(source: WorldSource): {
     map: Phaser.Tilemaps.Tilemap;
     tileset: Phaser.Tilemaps.Tileset;
-    roofs: Phaser.Tilemaps.TilemapLayer | undefined;
   } {
     // insertNull keeps memory low on large real-world maps: empty cells are null, not Tile objects.
     const map = this.make.tilemap({ key: source.mapKey, insertNull: true });
     const tileset = map.addTilesetImage(TILED_TILESET_NAME, AssetKeys.TILESET_WORLD);
     if (!tileset) throw new Error(`Tileset "${TILED_TILESET_NAME}" not found in map`);
-    let roofs: Phaser.Tilemaps.TilemapLayer | undefined;
-    for (const { name, depth, optional } of LAYERS) {
-      if (optional && map.getLayer(name) === null) continue;
-      // Phaser's typings omit it, but createLayer returns null for an unknown layer name.
-      const layer = map.createLayer(name, tileset) as Phaser.Tilemaps.TilemapLayer | null;
-      if (!layer) throw new Error(`Tile layer "${name}" not found in map`);
-      layer.setDepth(depth);
-      if (name === 'roofs') roofs = layer;
+    for (const name of REQUIRED_LAYERS) {
+      if (!map.getLayer(name)) throw new Error(`Tile layer "${name}" not found in map`);
     }
-    return { map, tileset, roofs };
+    return { map, tileset };
   }
 
-  private setupCamera(): void {
-    const camera = this.cameras.main;
-    camera.setBounds(0, 0, this.grid.widthPx, this.grid.heightPx);
-    camera.startFollow(this.player.sprite, true);
-    camera.setRoundPixels(true);
-
+  private setupZoom(): void {
     // Follow the screen size until the player picks a zoom; their choice persists across areas.
     const onResize = () => {
       if (!this.userZoomed) this.zoomIndex = defaultZoomIndex(this.scale.width, this.scale.height);
       this.applyZoom();
+      this.loadingText?.setPosition(this.scale.width / 2, this.scale.height / 2);
     };
     onResize();
     this.scale.on(Phaser.Scale.Events.RESIZE, onResize);
@@ -1447,6 +1560,7 @@ export class WorldScene extends Phaser.Scene {
       });
     }
     this.publishPlaces();
+    bus.emit('room-changed', { code: source.area ? this.roomCode : null });
     this.publishView(true);
   }
 
@@ -1535,6 +1649,8 @@ export class WorldScene extends Phaser.Scene {
         y: me.y,
         self: true,
         voice: this.voice?.state === 'on',
+        kudos: session.self()?.kudos ?? 0,
+        hits: session.self()?.hits ?? 0,
       },
     ];
     const rest = [...others]
@@ -1549,33 +1665,19 @@ export class WorldScene extends Phaser.Scene {
         y: p.position.y,
         self: false,
         voice: p.voice,
+        kudos: p.kudos,
+        hits: p.hits,
       });
     }
     this.services.bus.emit('players-changed', { players });
   }
 
-  /** Your own name over your head (2D view; the 3D view draws its own). */
-  private updateSelfTag(): void {
-    const tag = this.selfTag;
-    if (!tag) return;
-    const { x, y } = this.player.position;
-    tag
-      .setText(this.services.profile.name)
-      .setVisible(this.player.sprite.visible)
-      .setPosition(x, y - NAME_OFFSET)
-      .setDepth(entityDepth(y) + 0.6);
-  }
-
-  /** Speech bubbles follow their speakers; voice connections follow who is near (4×/s). */
+  /** Chat lines expire; voice connections follow who is near (4×/s). */
   private updateChatAndVoice(session: WorldSession, deltaMs: number): void {
     const others = new Map<string, OtherPlayer>();
     for (const p of session.others()) others.set(p.id, p);
     const me = this.player.position;
-    this.bubbles?.update(this.time.now, (id) => {
-      if (id === SELF) return { x: me.x, y: me.y - NAME_OFFSET - 18 };
-      const p = others.get(id);
-      return p ? { x: p.position.x, y: p.position.y - NAME_OFFSET - 18 } : undefined;
-    });
+    this.bubbles?.update(this.time.now, (id) => id === SELF || others.has(id));
     this.sinceVoiceUpdate += deltaMs;
     this.sincePlayersUpdate += deltaMs;
     if (this.sincePlayersUpdate >= PLAYERS_UPDATE_MS) {
@@ -1693,7 +1795,6 @@ export class WorldScene extends Phaser.Scene {
       target === this.currentTarget &&
       npc?.profile.id === this.currentNpc?.profile.id
     ) {
-      if (npc) this.npcViews?.setHighlight(npc.live);
       return;
     }
     this.ridePrompt = false;
@@ -1714,8 +1815,6 @@ export class WorldScene extends Phaser.Scene {
     this.currentTarget = target;
     this.currentNpc = npc;
     this.currentRider = rider;
-    this.views?.setHighlight(target);
-    this.npcViews?.setHighlight(npc?.live);
   }
 
   private setPrompt(prompt: string | null): void {

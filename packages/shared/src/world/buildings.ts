@@ -12,8 +12,8 @@ export const BUILDING_LAYER_NAME = 'buildings';
 export const BUILDING_KINDS = ['house', 'shop', 'office', 'civic', 'industrial'] as const;
 export type BuildingKind = (typeof BUILDING_KINDS)[number];
 
-/** Model roles in the 3D city catalog: building kinds, street lamps and other props. */
-export type CityModelKind = BuildingKind | 'lamp' | 'prop';
+/** Model roles in the 3D city catalog: building kinds, road pieces, street lamps and props. */
+export type CityModelKind = BuildingKind | 'road' | 'lamp' | 'prop';
 
 export interface TileRect {
   readonly x: number;

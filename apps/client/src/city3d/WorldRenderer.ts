@@ -36,7 +36,10 @@ import {
   newBatches,
   type DecorBatches,
 } from './decor';
-import { buildGround, buildRoads, type GroundInput } from './ground';
+import { buildGround, type GroundInput } from './ground';
+import { buildRoads, ROAD_MODELS } from './roads';
+import { Sky } from './sky';
+import { roadDecalTexture, roadWearTexture, surfaceDetailTexture } from './textures';
 import { LabelLayer } from './labels';
 import { layoutCity, segmentHitsBlock, type Block, type CityLayout } from './layout';
 import { VehicleViews, type VehicleInput } from './vehicles';
@@ -59,6 +62,17 @@ const PLACE_RANGE_PX = 300;
 const HONK_RANGE_PX = 520;
 /** A passenger sits this far behind the driver (px). */
 const PILLION_PX = 8;
+/** The dance emote: the character dances while it shows. */
+const DANCE = '💃';
+
+/** A player's name tag with their thumbs-ups and apple-fight score. */
+function tagOf(name: string, p: { readonly kudos: number; readonly hits: number }): string {
+  const extras = [
+    p.kudos > 0 ? `👍${String(p.kudos)}` : '',
+    p.hits > 0 ? `🍎${String(p.hits)}` : '',
+  ].filter((s) => s !== '');
+  return extras.length > 0 ? `${name} ${extras.join(' ')}` : name;
+}
 
 /** A steady scooter colour for each rider. */
 const variantOf = (key: string): number => {
@@ -113,6 +127,10 @@ export interface SelfView {
   /** On a scooter; and whose back seat (their player id) when a passenger. */
   readonly riding: boolean;
   readonly driver: string | null;
+  /** Outfit index (0 = varied by id). */
+  readonly look: number;
+  readonly kudos: number;
+  readonly hits: number;
 }
 
 /** A throw being aimed: unit direction (world) and power 0..1. */
@@ -135,6 +153,10 @@ export interface FrameInput {
   readonly target: Vec2 | null;
   /** Chat lines over heads: speaker key → text. */
   readonly chat: ReadonlyMap<string, string>;
+  /** Emotes over heads: speaker key (as for chat) → emoji. */
+  readonly emotes: ReadonlyMap<string, string>;
+  /** Street party on: fireworks by day too, and everyone near you dances. */
+  readonly party: boolean;
   readonly env: Environment | null;
   /** The throw being aimed (drawn as an arrow from the player to where it lands), if any. */
   readonly aim: AimView | null;
@@ -144,6 +166,8 @@ export interface FrameInput {
 }
 
 interface Lighting {
+  /** Top of the sky dome (its horizon is the background / fog colour). */
+  readonly zenith: number;
   readonly sky: number;
   readonly ground: number;
   readonly hemi: number;
@@ -155,6 +179,7 @@ interface Lighting {
 
 const LIGHTING: Readonly<Record<TimeOfDay, Lighting>> = {
   day: {
+    zenith: 0x4f9be0,
     sky: 0xeaf4ff,
     ground: 0x80866e,
     hemi: 1.7,
@@ -164,6 +189,7 @@ const LIGHTING: Readonly<Record<TimeOfDay, Lighting>> = {
     night: 0,
   },
   evening: {
+    zenith: 0x5b5a9e,
     sky: 0xffc59a,
     ground: 0x4c3c46,
     hemi: 1.1,
@@ -173,6 +199,7 @@ const LIGHTING: Readonly<Record<TimeOfDay, Lighting>> = {
     night: 0.55,
   },
   night: {
+    zenith: 0x03060f,
     sky: 0x5f74b8,
     ground: 0x1c1c2c,
     hemi: 0.55,
@@ -236,6 +263,16 @@ export class WorldRenderer {
   private readonly lampLights: THREE.PointLight[] = [];
   private readonly labels: LabelLayer;
   private readonly glow = glowTexture();
+  /** Where the sunlight comes from (relative to the view's focus). */
+  private readonly sunOffset = new THREE.Vector3(-600, 1100, 450);
+  private readonly sky = new Sky(this.sunOffset);
+  private readonly surfaceTextures = {
+    detail: surfaceDetailTexture(),
+    wear: roadWearTexture(),
+    decals: roadDecalTexture(),
+  };
+  /** Seconds since the world was built, for animated surfaces (water). */
+  private readonly clock = { value: 0 };
   private assets: CityAssets | null = null;
   private layout: CityLayout | null = null;
   private owner: Int32Array = new Int32Array(0);
@@ -296,7 +333,7 @@ export class WorldRenderer {
     this.sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP);
     this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 1.2;
-    this.scene.add(this.hemi, this.sun, this.sun.target);
+    this.scene.add(this.hemi, this.sun, this.sun.target, this.sky.mesh);
     for (let i = 0; i < LAMP_LIGHTS; i++) {
       const light = new THREE.PointLight(0xffd59a, 0, 220, 1.6);
       this.lampLights.push(light);
@@ -357,13 +394,20 @@ export class WorldRenderer {
       (m) => m.kinds.includes('prop') || m.kinds.includes('lamp'),
     );
     await Promise.all([
-      assets.loadModels([...layout.models.map((m) => m.model), ...props.map((m) => m.id)]),
+      assets.loadModels([
+        ...layout.models.map((m) => m.model),
+        ...props.map((m) => m.id),
+        ...ROAD_MODELS,
+      ]),
       assets.loadCharacters(catalog.characters.map((c) => c.id)),
     ]);
     if (this.disposed) return;
 
-    this.scene.add(buildGround(input.ground));
-    this.scene.add(buildRoads(input.roads));
+    this.scene.add(
+      buildGround(input.ground, { detail: this.surfaceTextures.detail, time: this.clock }),
+    );
+    const roads = buildRoads(input.roads, assets, this.surfaceTextures);
+    this.scene.add(roads.group);
     this.buildBuildings(
       input.footprints,
       layout,
@@ -373,7 +417,7 @@ export class WorldRenderer {
 
     const batches = newBatches();
     const ident = new THREE.Matrix4();
-    for (const p of input.props) {
+    for (const p of [...input.props, ...roads.props]) {
       batches.models.place(assets, p.model, ident, [p.x, 0, p.y], p.height, p.angle);
     }
     input.stalls.forEach((s, k) => {
@@ -487,6 +531,7 @@ export class WorldRenderer {
   frame(dt: number, f: FrameInput): void {
     if (this.disposed) return;
     this.time += dt;
+    this.clock.value = this.time;
     const width = this.canvas.clientWidth;
     const height = this.canvas.clientHeight;
     if (width === 0 || height === 0) return;
@@ -509,12 +554,28 @@ export class WorldRenderer {
     this.updateAim(f);
     this.updateFades(dt, f);
     this.updateFlights(dt);
-    this.updateFireworks(dt);
+    this.updateFireworks(dt, f.party);
     this.updateLabels(f, width, height);
     this.renderer.render(this.scene, this.camera);
   }
 
   /** The ground point (world px) under a point on the canvas (CSS px), or null. */
+  /**
+   * A snapshot of the 3D world as it is on screen (photo mode): rendered again right now so
+   * the drawing buffer still holds it, then copied.
+   */
+  snapshot(): HTMLCanvasElement | null {
+    if (this.disposed) return null;
+    this.renderer.render(this.scene, this.camera);
+    const out = document.createElement('canvas');
+    out.width = this.canvas.width;
+    out.height = this.canvas.height;
+    const ctx = out.getContext('2d');
+    if (!ctx || out.width === 0 || out.height === 0) return null;
+    ctx.drawImage(this.canvas, 0, 0);
+    return out;
+  }
+
   groundAt(screenX: number, screenY: number): Vec2 | null {
     const width = this.canvas.clientWidth;
     const height = this.canvas.clientHeight;
@@ -559,6 +620,8 @@ export class WorldRenderer {
     });
     this.assets?.dispose();
     this.glow.dispose();
+    this.sky.dispose();
+    for (const texture of Object.values(this.surfaceTextures)) texture.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.canvas.remove();
@@ -806,7 +869,7 @@ export class WorldRenderer {
     }
     const reach = Math.min(1400, Math.max(320, distance * 1.25));
     this.sun.target.position.copy(this.focus).setY(0);
-    this.sun.position.copy(this.focus).add(new THREE.Vector3(-600, 1100, 450));
+    this.sun.position.copy(this.focus).add(this.sunOffset);
     const cam = this.sun.shadow.camera;
     cam.left = -reach;
     cam.right = reach;
@@ -831,6 +894,12 @@ export class WorldRenderer {
     if (this.scene.background instanceof THREE.Color)
       lerpColor(this.scene.background, want.background);
     if (this.scene.fog instanceof THREE.Fog) lerpColor(this.scene.fog.color, want.background);
+    this.sky.update(
+      this.camera,
+      { zenith: want.zenith, horizon: want.background, sun: want.sunColor, night: want.night },
+      k,
+      this.time,
+    );
     this.nightLevel += (want.night - this.nightLevel) * k;
     const night = this.nightLevel;
     for (const m of this.assets?.litMaterials() ?? []) m.emissiveIntensity = night * 1.4;
@@ -918,13 +987,15 @@ export class WorldRenderer {
       readonly heading: number | null;
       readonly riding: boolean;
       readonly driverKey: string | null;
+      readonly dancing: boolean;
     }
     const keyOf = (id: string) => (f.self && id === f.self.key ? 'self' : `p:${id}`);
     const players: Person[] = [];
     if (f.self) {
       players.push({
         key: 'self',
-        model: characterFor(assets, f.self.gender, 'self-a'),
+        model: characterFor(assets, f.self.gender, 'self-a', false, f.self.look),
+        dancing: f.party || f.emotes.get('@self') === DANCE,
         x: f.self.x,
         y: f.self.y,
         facing: f.self.facing,
@@ -938,7 +1009,8 @@ export class WorldRenderer {
     for (const p of f.others) {
       players.push({
         key: `p:${p.id}`,
-        model: characterFor(assets, p.gender, p.id),
+        model: characterFor(assets, p.gender, p.id, false, p.look),
+        dancing: f.party || f.emotes.get(p.id) === DANCE,
         x: p.position.x,
         y: p.position.y,
         facing: p.facing,
@@ -966,7 +1038,7 @@ export class WorldRenderer {
         x,
         y,
         facing: person.facing,
-        pose: person.riding ? 'drive' : person.moving ? 'walk' : 'idle',
+        pose: person.riding ? 'drive' : person.moving ? 'walk' : person.dancing ? 'cheer' : 'idle',
         reaction: person.reaction,
         heading,
       });
@@ -1257,12 +1329,12 @@ export class WorldRenderer {
     this.bursts.push({ points, velocities, age: 0, life });
   }
 
-  /** Festival fireworks over the streets in the evening and at night. */
-  private updateFireworks(dt: number): void {
-    if (this.nightLevel < 0.3 || !this.focusReady) return;
+  /** Festival fireworks over the streets in the evening and at night, and at street parties. */
+  private updateFireworks(dt: number, party: boolean): void {
+    if ((this.nightLevel < 0.3 && !party) || !this.focusReady) return;
     this.nextFirework -= dt;
     if (this.nextFirework > 0) return;
-    this.nextFirework = 0.5 + Math.random() * 1.4;
+    this.nextFirework = party ? 0.25 + Math.random() * 0.6 : 0.5 + Math.random() * 1.4;
     const count = 70;
     const cx = this.focus.x + (Math.random() - 0.5) * 900;
     const cz = this.focus.z - 200 - Math.random() * 500;
@@ -1298,15 +1370,19 @@ export class WorldRenderer {
     for (const p of f.others) {
       const s = screen(p.position.x, p.position.y, head);
       if (!s) continue;
-      labels.show(`name:${p.id}`, 'name', p.voice ? `🎙 ${p.name}` : p.name, s.x, s.y);
+      labels.show(`name:${p.id}`, 'name', tagOf(p.voice ? `🎙 ${p.name}` : p.name, p), s.x, s.y);
       const line = f.chat.get(p.id);
       if (line) labels.show(`chat:${p.id}`, 'chat', line, s.x, s.y - 22);
+      const emote = f.emotes.get(p.id);
+      if (emote) labels.show(`emote:${p.id}`, 'emote', emote, s.x, s.y - (line ? 52 : 22));
     }
     if (me) {
       const line = f.chat.get('@self');
       const s = screen(me.x, me.y, head);
-      if (s) labels.show('name:@self', 'self', me.name, s.x, s.y);
+      if (s) labels.show('name:@self', 'self', tagOf(me.name, me), s.x, s.y);
       if (s && line) labels.show('chat:@self', 'chat', line, s.x, s.y - 22);
+      const emote = f.emotes.get('@self');
+      if (s && emote) labels.show('emote:@self', 'emote', emote, s.x, s.y - (line ? 52 : 22));
     }
     for (const profile of f.people) {
       const live = f.npc(profile.id);

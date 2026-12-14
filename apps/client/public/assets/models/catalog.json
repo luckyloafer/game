@@ -1241,6 +1241,139 @@
    "floors": 1
   },
   {
+   "id": "roads/road-crossing",
+   "kit": "roads",
+   "file": "assets/models/roads/road-crossing.glb",
+   "size": [
+    1,
+    0.02,
+    1
+   ],
+   "min": [
+    -0.5,
+    0,
+    -0.5
+   ],
+   "kinds": [
+    "road"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "roads/road-crossroad",
+   "kit": "roads",
+   "file": "assets/models/roads/road-crossroad.glb",
+   "size": [
+    1,
+    0.02,
+    1
+   ],
+   "min": [
+    -0.5,
+    0,
+    -0.5
+   ],
+   "kinds": [
+    "road"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "roads/road-end-round",
+   "kit": "roads",
+   "file": "assets/models/roads/road-end-round.glb",
+   "size": [
+    1,
+    0.02,
+    1
+   ],
+   "min": [
+    -0.5,
+    0,
+    -0.5
+   ],
+   "kinds": [
+    "road"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "roads/road-intersection",
+   "kit": "roads",
+   "file": "assets/models/roads/road-intersection.glb",
+   "size": [
+    1,
+    0.02,
+    1
+   ],
+   "min": [
+    -0.5,
+    0,
+    -0.5
+   ],
+   "kinds": [
+    "road"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "roads/road-straight",
+   "kit": "roads",
+   "file": "assets/models/roads/road-straight.glb",
+   "size": [
+    1,
+    0.02,
+    1
+   ],
+   "min": [
+    -0.5,
+    0,
+    -0.5
+   ],
+   "kinds": [
+    "road"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "roads/tile-low",
+   "kit": "roads",
+   "file": "assets/models/roads/tile-low.glb",
+   "size": [
+    1,
+    0.02,
+    1
+   ],
+   "min": [
+    -0.5,
+    0,
+    -0.5
+   ],
+   "kinds": [
+    "road"
+   ],
+   "floors": 1
+  },
+  {
+   "id": "roads/traffic-light",
+   "kit": "roads",
+   "file": "assets/models/roads/traffic-light.glb",
+   "size": [
+    0.118,
+    0.515,
+    0.09
+   ],
+   "min": [
+    -0.073,
+    0,
+    -0.045
+   ],
+   "kinds": [
+    "prop"
+   ],
+   "floors": 1
+  },
+  {
    "id": "nature/flower_purpleA",
    "kit": "nature",
    "file": "assets/models/nature/flower_purpleA.glb",

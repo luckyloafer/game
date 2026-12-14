@@ -1,11 +1,11 @@
 # LifeSim
 
-A 2D multiplayer life-simulation game for the browser: roam a living town — or a real-world
+A 3D multiplayer life-simulation game for the browser: roam a living town — or a real-world
 location — interact with the world, talk to other players and meet NPCs.
 
 | Layer            | Technology                                | Status       |
 | ---------------- | ----------------------------------------- | ------------ |
-| Game client      | Phaser 4 + TypeScript + Vite              | ✅ Phase 1   |
+| Game client      | Phaser 4 + three.js + TypeScript + Vite   | ✅ Phase 1   |
 | Shared rules     | TypeScript + Zod (engine-agnostic)        | ✅ Phase 1   |
 | Maps             | Tiled (JSON)                              | ✅ Phase 1   |
 | Real-world areas | OpenStreetMap → Tiled importer            | ✅ Phase 1.5 |
@@ -40,11 +40,11 @@ connection reconnects automatically within 20 s.
 The screen stays clear while you play: only the **minimap** (top-right) with a **⚙ Settings**,
 a small **⟲ Camera** and a **🛵 Ride** button under it, the **💬 Chat** button and recent chat
 (top-left) and, on touch screens, the move and throw sticks are always shown. Everything else —
-your name, status and items, zoom, 2D/3D view, the full-screen map, the player list, time of
+your name, status and items, zoom, the full-screen map, the player list, time of
 day, Christmas, voice, leaving the area and the keyboard shortcuts — is in the Settings panel
 (click outside it, × or Esc to close). Prompts, dialogs and messages appear only when needed.
 
-**Camera.** In 3D the camera is a third-person view: low behind your character. Walking forwards
+**Camera.** The camera is a third-person view: low behind your character. Walking forwards
 swings it round behind you (pushing forward-left or forward-right steers gently round a
 corner); stepping sideways or backwards doesn't move it, so you can turn and walk any way you
 like. You walk in any direction, not just 8: the stick's exact angle (or the keys, turned by the
@@ -54,26 +54,27 @@ look around yourself — the camera then stays where you put it and stops follow
 
 Controls:
 
-| Key / input                     | Action                                                             |
-| ------------------------------- | ------------------------------------------------------------------ |
-| WASD / arrow keys               | Move (forward is away from the camera)                             |
-| E / Space (or click the prompt) | Interact (talk to people, read signs, open doors, pick up items)   |
-| F (hold) + mouse                | Aim an apple at the mouse (arrow), release F to throw              |
-| Right-click or Esc while aiming | Cancel the throw                                                   |
-| Drag with the mouse / finger    | Look around (3D): turn and tilt the camera; it stops following you |
-| Z / C                           | Turn the camera left / right (3D)                                  |
-| `0` or **⟲ Camera**             | Camera back behind you (following again); `0` also resets zoom     |
-| Enter or `/` (or **💬 Chat**)   | Chat to players near you, or privately to anyone (Esc cancels)     |
-| V (or **Voice** in Settings)    | Voice chat on/off: talk to players near you with your microphone   |
-| Mouse wheel, `+` / `−`          | Zoom in / out (25 %–400 %) (also in Settings)                      |
-| Click the minimap               | Teleport to that spot                                              |
-| T (or **Map** in Settings)      | Full-screen map (see below); T/Esc close                           |
-| P (or **Players** in Settings)  | Who has joined the area — click a name to find them on the map     |
-| R (or **🛵 Ride**)              | Get on / off your scooter (a passenger: hop off)                   |
-| E next to a rider               | Ask them for a ride; they answer with Y / N (or Accept / Decline)  |
-| B                               | 3D world on/off (Kenney 3D models, or the classic 2D tile view)    |
-| M                               | Back to the area picker (or the map editor / My maps)              |
-| Esc                             | Cancel a throw / close dialogs, the map, Settings                  |
+| Key / input                     | Action                                                            |
+| ------------------------------- | ----------------------------------------------------------------- |
+| WASD / arrow keys               | Move (forward is away from the camera)                            |
+| E / Space (or click the prompt) | Interact (talk to people, read signs, open doors, pick up items)  |
+| F (hold) + mouse                | Aim an apple at the mouse (arrow), release F to throw             |
+| Right-click or Esc while aiming | Cancel the throw                                                  |
+| Drag with the mouse / finger    | Look around: turn and tilt the camera; it stops following you     |
+| Z / C                           | Turn the camera left / right                                      |
+| `0` or **⟲ Camera**             | Camera back behind you (following again); `0` also resets zoom    |
+| Enter or `/` (or **💬 Chat**)   | Chat to players near you, or privately to anyone (Esc cancels)    |
+| V (or **Voice** in Settings)    | Voice chat on/off: talk to players near you with your microphone  |
+| Mouse wheel, `+` / `−`          | Zoom in / out (25 %–400 %) (also in Settings)                     |
+| Click the minimap               | Teleport to that spot                                             |
+| T (or **Map** in Settings)      | Full-screen map (see below); T/Esc close                          |
+| P (or **Players** in Settings)  | Who has joined the area — click a name to find them on the map    |
+| R (or **🛵 Ride**)              | Get on / off your scooter (a passenger: hop off)                  |
+| E next to a rider               | Ask them for a ride; they answer with Y / N (or Accept / Decline) |
+| M                               | Back to the area picker (or the map editor / My maps)             |
+| 1–8                             | Emotes (wave, laugh, love, dance, clap, namaste, follow me, cool) |
+| K                               | Photo mode (share or save a snapshot)                             |
+| Esc                             | Cancel a throw / close dialogs, the map, Settings                 |
 
 Teleports snap to the nearest tile you could walk to from the spawn (never into water, walls,
 closed doors or sealed buildings).
@@ -98,7 +99,7 @@ person is; the minimap shows other players as blue dots. On the full-screen map 
   cancel") and let go to **cancel**;
 - **tap the prompt** ("Tap · Talk to Ravi…") to use, talk or open; tap a dialog to close it;
 - **drag** across the world to look around (the **⟲ Camera** button puts the camera back);
-- chat is the **💬 Chat** button (top-left); the scooter is **🛵 Ride**; 2D/3D, the map, zoom
+- chat is the **💬 Chat** button (top-left); the scooter is **🛵 Ride**; the map, zoom
   and leaving the area are in **⚙ Settings**.
 
 **Throwing apples.** Apples are unlimited (with a short cooldown) and fly exactly where you aim
@@ -142,6 +143,36 @@ you. A hard knock — a full-power apple, or a car — throws both of you off th
   (it keeps retrying), and the fix is a TURN relay on the server (see _Deploy to Render_).
   The microphone only works on secure pages: `https://…` or `http://localhost` (not
   `http://192.168…` addresses on your network).
+
+## Playing with friends
+
+The **social bar** (top-left, beside 💬 Chat) and the **Players** list (P) hold everything for
+playing together:
+
+- **📨 Invite:** shares a link to the area (and your private room) that drops your friend right
+  **next to you** — through your phone's share sheet (WhatsApp, Instagram…), or on desktops by
+  copying the link and opening WhatsApp. Links look like
+  `…/?area=maple-town&room=K7Q2M&near=Asha`.
+- **🔒 Private party room:** your own copy of the area for you and your friends (strangers can't
+  wander in). The room code shows beside the bar (`Room K7Q2M`); anyone with the link or the
+  code in the URL (`&room=K7Q2M`) joins. **🌐** takes you back to the public area. Switching
+  rooms keeps your name and outfit.
+- **😀 Emotes:** keys **1–8** or the emote picker — 👋 wave, 😂 laugh, ❤️ love, 💃 dance (your
+  character dances), 👏 clap, 🙏 namaste, 👉 follow me, 😎 cool. Players near you see them over
+  your head.
+- **📷 Photo mode** (or **K**): a snapshot of the 3D view with your name, the area and the date,
+  ready to share or save.
+- **Outfits:** pick one of the characters in the join form ("Surprise me" varies by player).
+- **In the Players list**, next to each player: **👍** a thumbs-up (once per visit; it shows
+  on their name tag), **🎁** hand them one of your items (stand next to them), **⛔** block (mutes
+  their chat, voice and emotes for you) and **⚠️** report them to the moderators (also blocks).
+  Chat is filtered for abuse on the server.
+- **Apple fight:** every apple you land on another player scores a point (🍎 on your name
+  tag and in the Players list).
+- **Street party:** for the first 5 minutes of every hour (Hyderabad time online), fireworks fill
+  the sky — even by day — and everyone near you dances.
+- **Your visit:** when you leave an area, a summary card (time played, metres explored, players
+  met, apples and hits, rides, emotes, thumbs-ups) can be shared to bring friends in.
 
 ## Day, night and Christmas
 
@@ -387,20 +418,23 @@ these say in-game that they are not from map data.
   solar arrays; PGs and homes get tanks and laundry).
 - **Walkways:** each door gets a paved path to the nearest road.
 
-Everything above the ground floor fades away with the roof while you are inside.
-
-**3D world.** By default the whole area is shown in 3D (press **B** for the classic 2D tile view).
+**3D world.** The whole game is played in 3D.
 The importer writes each building's footprint (tile-aligned rectangles), kind and storeys to a
 `buildings` object layer; the game stands Kenney [City Kit](https://kenney.nl/assets/city-kit-commercial)
 models on it — suburban homes, commercial blocks and towers, industrial sheds — stretched to
 fill the footprint, with real height, sun shadows and lit windows at night. The ground (grass,
-paving, water) is drawn from the map's tiles, roads are 3D strips, and trees, street lamps,
+paving, water) is drawn from the map's tiles; roads are built from Kenney's City Kit (Roads)
+(road pieces laid along each road and curved round its bends, T and cross junctions, zebra
+crossings and traffic lights at big junctions, rounded dead ends, paving slabs for footpaths and
+dirt tracks, with asphalt grain, cracks, repair patches and oil stains, worn lane paint,
+manhole covers and drain grates); the ground gets slow shade variation and rippling water, and a
+sky dome shows the sun by day, a warm glow at dusk and the moon and stars at night; and trees, street lamps,
 benches, cars, autos, stalls, bunting and items are 3D models. Players and people are animated
 Kenney Mini Characters (walk, idle, throw, flinch, fall). The camera follows behind you (third
 person); drag or press Z / C to look around, zoom with the wheel. The building you walk into (or one that hides you)
-turns see-through, so interiors work as before. Maps without the layer (e.g. editor maps) get
-footprints derived from their roofs. three.js is only downloaded when an area opens in 3D, and
-the game falls back to 2D when WebGL isn't available.
+turns see-through, so you can see inside. Maps without the layer (e.g. editor maps) get
+footprints derived from their roofs. three.js is only downloaded when an area opens; the game needs WebGL
+(without it, the area says so instead of opening).
 
 **Street-front shops.** Real cities have more small businesses than OpenStreetMap lists, so the
 importer turns some untagged road-facing buildings near busy roads into named cafés,
@@ -452,8 +486,8 @@ The easiest way is the in-game **Map Editor** (above). Built-in maps can also be
 (or edit `tools/src/assets/mapleTown.ts` and run `npm run assets:generate`).
 Conventions (validated at load time by `parseWorldMap`):
 
-- Tile layers: `ground`, `decor` (drawn under characters), optional `roofs` (over characters,
-  faded while inside), `above` (drawn over characters).
+- Tile layers: `ground`, `decor` (walls and props), optional `roofs` (building tops; the 3D
+  buildings are derived from them when there is no `buildings` layer), `above` (canopies).
 - Tiles with the boolean property `collides = true` block movement.
 - Object layer `objects`: objects with a string property `kind`:
   - `spawn` — exactly one; the player start point.
@@ -486,7 +520,7 @@ domain — credit appreciated, not required):
 | [City Kit (Commercial)](https://kenney.nl/assets/city-kit-commercial)   | 3D shops, apartment blocks and office towers                                           |
 | [City Kit (Suburban)](https://kenney.nl/assets/city-kit-suburban)       | 3D homes                                                                               |
 | [City Kit (Industrial)](https://kenney.nl/assets/city-kit-industrial)   | 3D warehouses, sheds and works                                                         |
-| [City Kit (Roads)](https://kenney.nl/assets/city-kit-roads)             | 3D street lamps                                                                        |
+| [City Kit (Roads)](https://kenney.nl/assets/city-kit-roads)             | 3D roads, junctions, crossings, paving, traffic lights and street lamps                |
 | [Mini Characters](https://kenney.nl/assets/mini-characters)             | animated 3D players and people                                                         |
 | [Nature Kit](https://kenney.nl/assets/nature-kit)                       | 3D trees, plants and rocks                                                             |
 | [Car Kit](https://kenney.nl/assets/car-kit)                             | 3D cars, taxis and vans (parked and in traffic)                                        |
@@ -501,9 +535,9 @@ grilled windows and the solar panels are hand-drawn on the same 16 px grid (scal
 match Kenney's pixels; tile ids are defined in `packages/shared/src/world/tileset.ts` (shared by
 the pipeline and the map editor).
 
-Buildings are drawn in Kenney's ¾ view: roofs cover the building, the south facade (with doors,
-shop windows and awnings) stays visible, and a building's roof fades away while you're inside.
-With the 3D world on, an orbiting three.js camera looks at Kenney's 3D models instead; the
+The tileset draws buildings in Kenney's ¾ view (roofs cover the building, the south facade with
+doors, shop windows and awnings stays visible); it is what the map editor and the minimaps show.
+In the game, a following three.js camera looks at Kenney's 3D models built on those maps; the
 pipeline bakes, quantizes and catalogues them (`tools/src/assets/cityModels.ts`).
 
 ## Documentation

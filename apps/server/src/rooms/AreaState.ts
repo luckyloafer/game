@@ -23,6 +23,9 @@ export const PlayerState = schema(
     reaction: t.string().default(''),
     riding: t.boolean().default(false),
     driver: t.string().default(''),
+    look: t.uint8().default(0),
+    kudos: t.uint16().default(0),
+    hits: t.uint16().default(0),
   },
   'PlayerState',
 );

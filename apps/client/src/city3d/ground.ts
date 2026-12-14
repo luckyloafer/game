@@ -1,6 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { RoadPath } from '@lifesim/shared';
 import { pixelTexture } from './assets';
 
 export interface GroundInput {
@@ -15,11 +13,20 @@ export interface GroundInput {
   readonly tilesetColumns: number;
 }
 
+/** Load-time textures and the clock the ground's shader uses. */
+export interface GroundSurface {
+  /** Tileable detail (see textures.ts): R and B are used for slow shade variation. */
+  readonly detail: THREE.Texture;
+  /** Seconds, for the water's ripples. */
+  readonly time: { value: number };
+}
+
 /**
  * The ground: one plane over the whole map that draws the map's own tile art (ground, then
- * flat decorations) through a tile-lookup shader, lit and shadowed like everything else.
+ * flat decorations) through a tile-lookup shader, lit and shadowed like everything else. Slow
+ * shade variation keeps big lawns and plazas from looking stamped, and water ripples.
  */
-export function buildGround(input: GroundInput): THREE.Mesh {
+export function buildGround(input: GroundInput, surface: GroundSurface): THREE.Mesh {
   const { widthTiles: W, heightTiles: H, tileSize: T } = input;
   const data = new Uint8Array(W * H * 4);
   for (let i = 0; i < W * H; i++) {
@@ -45,6 +52,9 @@ export function buildGround(input: GroundInput): THREE.Mesh {
     uAtlasTiles: {
       value: new THREE.Vector2(input.tilesetColumns, Math.round(input.tileset.height / T)),
     },
+    uTileSize: { value: T },
+    uDetail: { value: surface.detail },
+    uTime: surface.time,
   };
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -55,6 +65,9 @@ export function buildGround(input: GroundInput): THREE.Mesh {
 uniform sampler2D uTiles;
 uniform vec2 uMapSize;
 uniform vec2 uAtlasTiles;
+uniform float uTileSize;
+uniform sampler2D uDetail;
+uniform float uTime;
 vec4 tileTexel(float id, vec2 f) {
   float col = mod(id, uAtlasTiles.x);
   float row = floor(id / uAtlasTiles.x);
@@ -73,6 +86,17 @@ vec4 tileTexel(float id, vec2 f) {
   vec4 col = vec4(0.38, 0.56, 0.32, 1.0);
   if (g > 0.5) col = tileTexel(g - 1.0, f);
   if (d > 0.5) { vec4 dc = tileTexel(d - 1.0, f); col.rgb = mix(col.rgb, dc.rgb, dc.a); }
+  vec2 wp = tc * uTileSize;
+  // Water (blue-dominant tiles): drifting ripples and glints.
+  float shade = texture2D(uDetail, wp / 2600.0).r * texture2D(uDetail, wp / 900.0).b * 4.0;
+  if (col.b > col.r + 0.08 && col.b > col.g + 0.02) {
+    float r1 = sin(wp.x * 0.06 + uTime * 1.6 + sin(wp.y * 0.045 + uTime * 0.7) * 2.0);
+    float r2 = sin(wp.y * 0.07 - uTime * 1.2 + sin(wp.x * 0.05 - uTime * 0.5) * 2.0);
+    col.rgb *= 0.92 + 0.08 * (r1 * 0.5 + 0.5);
+    col.rgb += vec3(0.16, 0.2, 0.24) * smoothstep(1.4, 1.95, r1 + r2);
+  } else {
+    col.rgb *= mix(1.0, shade, 0.45);
+  }
   diffuseColor *= vec4(col.rgb, 1.0);`,
       );
   };
@@ -83,97 +107,4 @@ vec4 tileTexel(float id, vec2 f) {
   mesh.receiveShadow = true;
   mesh.name = 'ground';
   return mesh;
-}
-
-const SURFACE_COLORS: Readonly<Record<RoadPath['surface'], { kerb: number; top: number }>> = {
-  asphalt: { kerb: 0x9a9aa2, top: 0x3c3e45 },
-  concrete: { kerb: 0x8c8c92, top: 0xa7a7ab },
-  dirt: { kerb: 0x7b6243, top: 0x9c7b52 },
-};
-
-/** A flat strip along a polyline (and discs at the joints, so bends stay round). */
-function stripGeometry(points: readonly { x: number; y: number }[], width: number, y: number) {
-  const parts: THREE.BufferGeometry[] = [];
-  const half = width / 2;
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1];
-    const b = points[i];
-    if (!a || !b) continue;
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (len === 0) continue;
-    const nx = -(b.y - a.y) / len;
-    const ny = (b.x - a.x) / len;
-    const g = new THREE.BufferGeometry();
-    // prettier-ignore
-    g.setAttribute('position', new THREE.Float32BufferAttribute([
-      a.x + nx * half, y, a.y + ny * half,
-      b.x + nx * half, y, b.y + ny * half,
-      b.x - nx * half, y, b.y - ny * half,
-      a.x - nx * half, y, a.y - ny * half,
-    ], 3));
-    g.setAttribute(
-      'normal',
-      new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3),
-    );
-    g.setIndex([0, 1, 2, 0, 2, 3]);
-    parts.push(g);
-  }
-  for (const p of points) {
-    const disc = new THREE.CircleGeometry(half, 16);
-    disc.rotateX(-Math.PI / 2);
-    disc.translate(p.x, y, p.y);
-    disc.deleteAttribute('uv');
-    parts.push(disc);
-  }
-  return parts;
-}
-
-/** Roads as 3D strips: kerbs, the surface, and dashed centre lines on main roads. */
-export function buildRoads(roads: readonly RoadPath[]): THREE.Group {
-  const group = new THREE.Group();
-  group.name = 'roads';
-  const byColor = new Map<number, THREE.BufferGeometry[]>();
-  const add = (color: number, parts: THREE.BufferGeometry[]) => {
-    const list = byColor.get(color) ?? [];
-    list.push(...parts);
-    byColor.set(color, list);
-  };
-  // Narrow roads first, so wider ones draw over them at junctions (slightly higher).
-  const sorted = [...roads].sort((a, b) => a.widthPx - b.widthPx);
-  sorted.forEach((road, k) => {
-    const colors = SURFACE_COLORS[road.surface];
-    const lift = 0.3 + (k / Math.max(1, sorted.length)) * 0.4;
-    add(colors.kerb, stripGeometry(road.points, road.widthPx + 6, lift));
-    add(colors.top, stripGeometry(road.points, road.widthPx, lift + 0.5));
-    if (road.centerLine) {
-      const dashes: THREE.BufferGeometry[] = [];
-      for (let i = 1; i < road.points.length; i++) {
-        const a = road.points[i - 1];
-        const b = road.points[i];
-        if (!a || !b) continue;
-        const len = Math.hypot(b.x - a.x, b.y - a.y);
-        for (let t = 8; t + 14 < len; t += 34) {
-          const p = { x: a.x + ((b.x - a.x) * t) / len, y: a.y + ((b.y - a.y) * t) / len };
-          const q = {
-            x: a.x + ((b.x - a.x) * (t + 14)) / len,
-            y: a.y + ((b.y - a.y) * (t + 14)) / len,
-          };
-          dashes.push(...stripGeometry([p, q], 2.5, lift + 0.9).slice(0, 1));
-        }
-      }
-      add(0xf2efe0, dashes);
-    }
-  });
-  for (const [color, parts] of byColor) {
-    if (parts.length === 0) continue;
-    const merged = mergeGeometries(
-      parts.map((p) => (p.index ? p.toNonIndexed() : p)),
-      false,
-    );
-    for (const p of parts) p.dispose();
-    const mesh = new THREE.Mesh(merged, new THREE.MeshLambertMaterial({ color }));
-    mesh.receiveShadow = true;
-    group.add(mesh);
-  }
-  return group;
 }

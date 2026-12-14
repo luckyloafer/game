@@ -194,6 +194,35 @@ describe('WorldSimulation actions', () => {
   });
 });
 
+describe('WorldSimulation social', () => {
+  it('hands items only to players close by, all or nothing', () => {
+    const sim = world();
+    const a = sim.addPlayer('a', 'Asha', 0);
+    const b = sim.addPlayer('b', 'Ben', 0);
+    a.inventory.add('coin', 2);
+    b.position = { x: a.position.x + 400, y: a.position.y };
+    expect(sim.giveItem('a', 'b', 'coin').receiver).toEqual({ events: [] });
+    b.position = { x: a.position.x + 40, y: a.position.y };
+    const given = sim.giveItem('a', 'b', 'coin');
+    expect(given.receiver.events).toContainEqual({ type: 'inventory', items: { coin: 1 } });
+    expect(a.inventory.get('coin')).toBe(1);
+    expect(b.inventory.get('coin')).toBe(1);
+    // Nothing to give: nothing moves.
+    expect(sim.giveItem('a', 'b', 'apple').receiver).toEqual({ events: [] });
+    expect(sim.giveItem('a', 'a', 'coin').giver).toEqual({ events: [] });
+  });
+
+  it('spawns a newcomer next to the friend who invited them', () => {
+    const sim = world();
+    const host = sim.addPlayer('a', 'Asha', 0);
+    host.position = { x: 20.5 * T, y: 6.5 * T };
+    sim.addPlayer('b', 'Ben', 0);
+    expect(sim.spawnNear('b', 'asha')).toBe(true);
+    expect(sim.areClose('a', 'b')).toBe(true);
+    expect(sim.spawnNear('b', 'Nobody')).toBe(false);
+  });
+});
+
 describe('protocol', () => {
   it('accepts friendly names in any script and rejects unsafe ones', () => {
     expect(normalizePlayerName('  Ravi   Kumar ')).toBe('Ravi Kumar');
@@ -209,8 +238,17 @@ describe('protocol', () => {
       areaId: 'maple-town',
       name: 'Ravi',
       gender: 'male',
+      room: '',
+      look: 0,
     });
     expect(joinOptionsSchema.safeParse({ ...join, gender: undefined }).success).toBe(false);
+    // Private room codes and outfits are checked; a bad friend name is just ignored.
+    expect(joinOptionsSchema.safeParse({ ...join, room: 'ab<c' }).success).toBe(false);
+    expect(joinOptionsSchema.safeParse({ ...join, look: 99 }).success).toBe(false);
+    expect(joinOptionsSchema.parse({ ...join, room: 'K7Q2M', near: '<b>' })).toMatchObject({
+      room: 'K7Q2M',
+      near: undefined,
+    });
   });
 
   it('packs keys and bounds input batches', () => {

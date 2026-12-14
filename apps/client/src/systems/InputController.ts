@@ -12,7 +12,7 @@ export type ZoomStep = -1 | 0 | 1;
  * T toggles the world map, P lists the players, R gets on / off a scooter, M changes area,
  * + / - / 0 zoom, N cycles
  * day/evening/night,
- * X toggles Christmas, B switches between the 3D and 2D views, Z / C turn the camera and
+ * X toggles Christmas, 1–8 emote, K takes a photo, Z / C turn the camera and
  * holding F charges an apple throw (released to throw).
  *
  * Action keys are latched from their `down` events rather than polled with JustDown:
@@ -36,7 +36,9 @@ export class InputController {
   private christmasQueued = false;
   private chatQueued = false;
   private voiceQueued = false;
-  private buildingsQueued = false;
+  private photoQueued = false;
+  /** Index of the emote key pressed (0 = key 1), or null. */
+  private emoteQueued: number | null = null;
   private zoomQueued: ZoomStep | null = null;
   private virtualMove: MoveInput = NO_MOVE;
   private stick: Vec2 | null = null;
@@ -97,8 +99,14 @@ export class InputController {
     onPress([K.X], () => {
       this.christmasQueued = true;
     });
-    onPress([K.B], () => {
-      this.buildingsQueued = true;
+    onPress([K.K], () => {
+      this.photoQueued = true;
+    });
+    const digits = [K.ONE, K.TWO, K.THREE, K.FOUR, K.FIVE, K.SIX, K.SEVEN, K.EIGHT];
+    digits.forEach((code, index) => {
+      onPress([code], () => {
+        this.emoteQueued = index;
+      });
     });
     this.turnLeft = add(K.Z);
     this.turnRight = add(K.C);
@@ -152,9 +160,6 @@ export class InputController {
         break;
       case 'chat':
         this.chatQueued = true;
-        break;
-      case 'buildings':
-        this.buildingsQueued = true;
         break;
       case 'exit':
         this.changeAreaQueued = true;
@@ -257,9 +262,16 @@ export class InputController {
     return queued;
   }
 
-  consumeBuildings(): boolean {
-    const queued = this.buildingsQueued;
-    this.buildingsQueued = false;
+  consumePhoto(): boolean {
+    const queued = this.photoQueued;
+    this.photoQueued = false;
+    return queued;
+  }
+
+  /** The emote key pressed since the last call (0 = key 1), or null. */
+  consumeEmote(): number | null {
+    const queued = this.emoteQueued;
+    this.emoteQueued = null;
     return queued;
   }
 

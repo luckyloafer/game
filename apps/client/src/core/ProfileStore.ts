@@ -1,4 +1,4 @@
-import { isPlayerGender, normalizePlayerName, type PlayerGender } from '@lifesim/shared';
+import { isPlayerGender, MAX_LOOK, normalizePlayerName, type PlayerGender } from '@lifesim/shared';
 
 const STORAGE_KEY = 'lifesim.profile.v1';
 
@@ -16,6 +16,7 @@ function guestName(): string {
 export class ProfileStore {
   private current: string;
   private currentGender: PlayerGender | null = null;
+  private currentLook = 0;
 
   constructor() {
     let stored: string | null = null;
@@ -23,7 +24,14 @@ export class ProfileStore {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       const parsed: unknown = raw === null ? null : JSON.parse(raw);
       if (typeof parsed === 'object' && parsed !== null) {
-        const { name, gender } = parsed as { name?: unknown; gender?: unknown };
+        const { name, gender, look } = parsed as {
+          name?: unknown;
+          gender?: unknown;
+          look?: unknown;
+        };
+        if (typeof look === 'number' && Number.isInteger(look) && look >= 0 && look <= MAX_LOOK) {
+          this.currentLook = look;
+        }
         stored = typeof name === 'string' ? normalizePlayerName(name) : null;
         this.currentGender = isPlayerGender(gender) ? gender : null;
       }
@@ -56,11 +64,21 @@ export class ProfileStore {
     this.save();
   }
 
+  /** Outfit index (0..MAX_LOOK). */
+  get look(): number {
+    return this.currentLook;
+  }
+
+  setLook(look: number): void {
+    this.currentLook = Math.min(MAX_LOOK, Math.max(0, Math.floor(look)));
+    this.save();
+  }
+
   private save(): void {
     try {
       window.localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ name: this.current, gender: this.currentGender }),
+        JSON.stringify({ name: this.current, gender: this.currentGender, look: this.currentLook }),
       );
     } catch {
       // Not persisted; still used for this session.

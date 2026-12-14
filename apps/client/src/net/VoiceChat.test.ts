@@ -14,6 +14,9 @@ const player = (id: string, x: number, voice = true): OtherPlayer => ({
   reaction: null,
   riding: false,
   driver: null,
+  look: 0,
+  kudos: 0,
+  hits: 0,
 });
 
 describe('planVoicePeers', () => {

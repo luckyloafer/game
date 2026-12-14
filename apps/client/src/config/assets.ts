@@ -15,10 +15,6 @@ export const AssetKeys = {
   PLAYER_FEMALE: 'sprite-player-female',
   NPCS: 'sprite-npcs',
   EMOTES: 'sprite-emotes',
-  FESTIVE: 'sprite-festive',
-  XMAS_TREE: 'sprite-xmas-tree',
-  /** Soft radial light, generated at runtime. */
-  GLOW: 'fx-glow',
   PROPS: 'sprite-props',
   ICONS: 'sprite-icons',
   BACKDROP: 'ui-backdrop',
@@ -31,8 +27,6 @@ export const AssetPaths = {
   PLAYER_FEMALE: 'assets/sprites/player-female.png',
   NPCS: 'assets/sprites/npcs.png',
   EMOTES: 'assets/sprites/emotes.png',
-  FESTIVE: 'assets/sprites/festive.png',
-  XMAS_TREE: 'assets/sprites/xmas-tree.png',
   PROPS: 'assets/sprites/props.png',
   ICONS: 'assets/sprites/icons.png',
   BACKDROP: 'assets/ui/backdrop.png',
@@ -78,16 +72,3 @@ export const ITEM_FRAME: Readonly<Record<ItemId, number>> = {
   gift: 4,
   cake: 5,
 };
-
-/** Frames of `sprites/festive.png` (see tools/src/assets/festiveArt.ts). */
-export const FestiveFrame = {
-  STAR_LANTERN: 0,
-  LIGHTS_A: 1,
-  LIGHTS_B: 2,
-  SMALL_TREE_TOP: 3,
-  SMALL_TREE: 4,
-  GIFT_RED: 5,
-  GIFT_GREEN: 6,
-  CAKE_STALL_TOP: 7,
-  CAKE_STALL: 8,
-} as const;

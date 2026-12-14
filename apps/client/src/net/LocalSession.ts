@@ -1,6 +1,7 @@
 import {
   WorldSimulation,
   type ActionResult,
+  type EmoteId,
   type Environment,
   type InputFrame,
   type NpcProfile,
@@ -83,6 +84,8 @@ export class LocalSession implements WorldSession {
           reaction: p.reaction,
           riding: p.riding,
           driver: p.driver,
+          kudos: 0,
+          hits: 0,
         }
       : undefined;
   }
@@ -136,6 +139,22 @@ export class LocalSession implements WorldSession {
   }
 
   setVoice(): void {
+    // Nobody else is here offline.
+  }
+
+  emote(emote: EmoteId): void {
+    this.listener?.emote(LOCAL_ID, emote);
+  }
+
+  kudos(): void {
+    this.listener?.toast('Thumbs-ups and gifts work when you are connected to the game server.');
+  }
+
+  gift(): void {
+    this.kudos();
+  }
+
+  report(): void {
     // Nobody else is here offline.
   }
 

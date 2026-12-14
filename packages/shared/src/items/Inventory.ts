@@ -23,6 +23,15 @@ export class Inventory {
     return true;
   }
 
+  /** Takes all-or-nothing; returns false (and changes nothing) if there aren't enough. */
+  remove(itemId: ItemId, quantity: number): boolean {
+    if (!Number.isInteger(quantity) || quantity <= 0 || this.get(itemId) < quantity) return false;
+    const left = this.get(itemId) - quantity;
+    if (left === 0) this.counts.delete(itemId);
+    else this.counts.set(itemId, left);
+    return true;
+  }
+
   snapshot(): Partial<Record<ItemId, number>> {
     return Object.fromEntries(this.counts);
   }

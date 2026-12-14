@@ -3,23 +3,36 @@ import type { PlayerMarker } from '../core/services';
 import { COLORS, headingStyle, labelStyle, UI_DEPTH, UiKeys, uiTextStyle } from './theme';
 import { panel, RoundButton } from './widgets';
 
-const WIDTH = 250;
+const WIDTH = 330;
 const PAD = 12;
 const TITLE_H = 34;
 const ROW_H = 28;
 /** World px per metre (a 32 px tile is 2 m). */
 const PX_PER_M = 16;
 
+/** Things you can do to another player from the list. */
+export type PlayerAction = 'kudos' | 'gift' | 'block' | 'report';
+const ACTIONS: readonly { action: PlayerAction; icon: string }[] = [
+  { action: 'kudos', icon: '👍' },
+  { action: 'gift', icon: '🎁' },
+  { action: 'block', icon: '⛔' },
+  { action: 'report', icon: '⚠️' },
+];
+const ACTION_W = 24;
+
 interface Row {
   readonly bg: Phaser.GameObjects.Rectangle;
   readonly dot: Phaser.GameObjects.Arc;
   readonly name: Phaser.GameObjects.Text;
   readonly info: Phaser.GameObjects.Text;
+  readonly actions: Phaser.GameObjects.Text[];
 }
 
 /**
  * Who has joined the area (P or the Players button): you first, then everyone else with how
- * far away they are. Clicking someone shows them on the map. Names are canvas text, never HTML.
+ * far away they are, their thumbs-ups and apple-fight score. Clicking someone shows them on the
+ * map; the icons give a thumbs-up or a gift, block or report them. Names are canvas text, never
+ * HTML.
  */
 export class PlayerList {
   private readonly bg: Phaser.GameObjects.NineSlice;
@@ -37,6 +50,7 @@ export class PlayerList {
     private readonly scene: Phaser.Scene,
     private readonly onPick: (id: string) => void,
     private readonly onClose: () => void,
+    private readonly onAction: (action: PlayerAction, player: PlayerMarker) => void,
   ) {
     const d = UI_DEPTH.PLAYER_LIST;
     this.bg = panel(scene, 0, 0, WIDTH, 100, UiKeys.PANEL).setDepth(d);
@@ -103,22 +117,30 @@ export class PlayerList {
       const ry = y + TITLE_H + PAD + i * ROW_H;
       row.bg.setPosition(x + 6, ry).setData('id', p.id);
       row.dot.setPosition(x + PAD + 6, ry + ROW_H / 2).setFillStyle(p.self ? 0xff4d4d : 0x2e86de);
+      const score = `${p.kudos > 0 ? ` 👍${String(p.kudos)}` : ''}${p.hits > 0 ? ` 🍎${String(p.hits)}` : ''}`;
       row.name
-        .setText(`${p.voice ? '🎙 ' : ''}${p.name}${p.self ? ' (you)' : ''}`)
+        .setText(`${p.voice ? '🎙 ' : ''}${p.name}${p.self ? ' (you)' : ''}${score}`)
         .setPosition(x + PAD + 18, ry + ROW_H / 2);
       const metres =
         me && !p.self ? Math.round(Math.hypot(p.x - me.x, p.y - me.y) / PX_PER_M) : null;
+      const actionsW = p.self ? 0 : ACTIONS.length * ACTION_W;
       row.info
         .setText(metres === null ? '' : `${String(metres)} m`)
-        .setPosition(x + WIDTH - PAD, ry + ROW_H / 2);
+        .setPosition(x + WIDTH - PAD - actionsW, ry + ROW_H / 2);
+      row.actions.forEach((a, k) => {
+        a.setPosition(
+          x + WIDTH - PAD - actionsW + k * ACTION_W + ACTION_W / 2,
+          ry + ROW_H / 2,
+        ).setData('player', p);
+      });
       // Long names are shortened so they never run into the distance.
-      const room = WIDTH - PAD * 2 - 18 - row.info.width - 8;
+      const room = WIDTH - PAD * 2 - 18 - row.info.width - actionsW - 8;
       let n = row.name.text.length;
       while (row.name.width > room && n > 4) {
         n--;
         row.name.setText(`${row.name.text.slice(0, n).trimEnd()}…`);
       }
-      this.showRow(row, true);
+      this.showRow(row, true, !p.self);
     });
     for (const row of this.rows.slice(shown.length)) this.showRow(row, false);
     const more = this.players.length - shown.length;
@@ -132,7 +154,7 @@ export class PlayerList {
           ? 'Nobody else is here yet'
           : more > 0
             ? `+ ${String(more)} more · open the map (T) to see all`
-            : 'Click a name to find them on the map',
+            : '👍 thumbs-up · 🎁 gift · ⛔ block · ⚠️ report',
       )
       .setPosition(x + PAD, listBottom + 2);
     this.bg.setPosition(x, y).setSize(WIDTH, listBottom + 24 + PAD - y);
@@ -163,10 +185,26 @@ export class PlayerList {
       .text(0, 0, '', uiTextStyle({ fontSize: '13px', color: COLORS.muted }))
       .setOrigin(1, 0.5)
       .setDepth(d + 1);
-    return { bg, dot, name, info };
+    const actions = ACTIONS.map(({ action, icon }) => {
+      const text = this.scene.add
+        .text(0, 0, icon, { fontSize: '15px' })
+        .setOrigin(0.5, 0.5)
+        .setDepth(d + 2)
+        .setInteractive({ useHandCursor: true });
+      text.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => {
+        const player: unknown = text.getData('player');
+        if (player && typeof player === 'object') this.onAction(action, player as PlayerMarker);
+      });
+      return text;
+    });
+    return { bg, dot, name, info, actions };
   }
 
-  private showRow(row: Row, visible: boolean): void {
+  private showRow(row: Row, visible: boolean, actions = visible): void {
+    for (const a of row.actions) {
+      a.setVisible(actions);
+      if (a.input) a.input.enabled = actions;
+    }
     row.bg.setVisible(visible);
     if (row.bg.input) row.bg.input.enabled = visible;
     row.dot.setVisible(visible);

@@ -6,9 +6,9 @@
    interaction range, door/item state, inventory limits, map validation) lives in
    `@lifesim/shared` as pure TypeScript with no Phaser or DOM dependency. It is unit-tested in
    Node and runs unchanged on the server (`WorldSimulation`).
-2. **The view is not the model.** Phaser objects (sprites, tilemap layers) only _render_ state.
-   The scene renders from a `WorldSession`; `InteractableViews`, `NpcViews` and
-   `RemotePlayerViews` mirror the session's state.
+2. **The view is not the model.** The 3D world (three.js) and the Phaser HUD only _render_
+   state. The scene renders from a `WorldSession`; `World3D` draws the session's players,
+   people, doors, items and vehicles every frame.
 3. **Server-authoritative.** Clients send _intents_ (input frames, "use object #12", "talk to
    person #40"); the server validates them with the same shared code and synchronises the
    results. The client runs the shared movement code locally only to _predict_ its own player.
@@ -81,8 +81,8 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
   notice and greet them, and stop to talk (`startTalk` / `endTalk`).
 - **Dialogue (`npc/dialogue.ts`):** role lines with the workplace filled in, cycling per
   conversation, plus directions to the nearest real place of a useful kind.
-- **Client:** `NpcViews` renders sprites (y-sorted, so people indoors stay under the roof until
-  the player enters), walk animations, activity bubbles and speech. `WorldScene` picks the best
+- **Client:** the 3D world draws people as animated Mini Characters (buildings hiding them turn
+  see-through) with their activity and speech. `WorldScene` picks the best
   target among objects and people in front of the player, with a line-of-sight check so you
   can't talk through walls.
 - **Importer (`tools/src/osm/streetLife.ts`):** staffs buildings by use and floor area, adds
@@ -98,11 +98,8 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
   (EnvironmentStore, localStorage, validated on load) drives the local simulation. The HUD only
   sends `environment-change-requested`; WorldScene decides what it means (change it offline,
   explain the clock online) and renders `world-environment` updates.
-- **Lighting (systems/Atmosphere.ts):** a full-map rectangle with MULTIPLY blending tints the
-  world (warm dusk / deep blue night); lights are soft radial textures with ADD blending above it:
-  street lamps, stalls, lit windows (ground floor from the decor layer, upper floors from facade
-  tiles — switched off for the building whose roof RoofFader has faded), the player's
-  surroundings and festive decorations. No per-frame work beyond moving the player light.
+- **Lighting (`city3d/`):** lighting presets per time of day drive the sun, hemisphere light,
+  street-lamp point lights and the lit-window glow of the 3D buildings (see 3D world below).
 - **Who is out:** isNpcPresent (shared, deterministic per person) hides most commuters and
   shoppers at night and shows festive roles only during Christmas; absent people are paused
   and hidden by NpcSimulation.setPresence.
@@ -112,8 +109,8 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
   at commercial entrances, and keeps every prop and person off the spawn tile. The simulation
   (server, or the browser offline) plans it and toggles the tree/stall as runtime blockers
   (people re-plan their walkable areas; anyone standing there is moved out); the server sends
-  the plan in the welcome message, and the client's ChristmasDecor draws it, mirrors the
-  blockers for prediction and twinkles the lights.
+  the plan in the welcome message; the client's 3D world draws it, and WorldScene mirrors the
+  blockers for prediction.
 
 ## Simulation details
 
@@ -129,12 +126,10 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
   blockers (closed doors). Out-of-bounds is always blocked.
 - **Interactions:** `WorldInteractions.interact()` re-validates the target (exists, not
   collected, within range) on every call and refuses to close a door on an occupant.
-- **Rendering order:** ground → vector roads → decor (walls, furniture, props) → y-sorted
-  entities → roofs (faded per building while the player is inside, `RoofFader`) → doors and
-  highlight → `above` layer (tree canopies, cart umbrellas) → place labels.
-- **3D world (`city3d/`, toggled with B):** a three.js scene (lazy-loaded chunk) renders into
-  its own canvas behind Phaser's transparent canvas; in 3D the WorldScene main camera is hidden
-  and only the UIScene HUD draws on top (2D mode is the classic tile view). `World3D` is the
+- **3D world (`city3d/`):** the game is drawn only in 3D. A three.js scene (lazy-loaded chunk)
+  renders into its own canvas behind Phaser's transparent canvas, and only the UIScene HUD draws
+  on top; the WorldScene loads the tilemap as data (no tile layers are drawn) and shows a
+  message instead of the world when WebGL isn't available. `World3D` is the
   Phaser glue: it derives the scene input from the tilemap (ground/decor tile ids, roads, props
   read from decor tiles, stall positions), mounts the canvases and owns the camera
   (yaw/pitch/zoom; screen input is rotated by the yaw so WASD and the move stick walk relative
@@ -144,7 +139,20 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
   turning it by hand (`orbit`: drag,
   Z/C) stops following until `resetCamera` (the HUD's Camera button, or `0`). The renderer
   looks a little ahead of the player and sets the far plane to the fog distance. `WorldRenderer` builds the scene: `ground.ts` (one
-  plane whose shader looks tiles up in an RGBA tile-id texture, plus road strips), `layout.ts`
+  plane whose shader looks tiles up in an RGBA tile-id texture, with slow shade variation and
+  animated ripples on water tiles), `textures.ts` (surface textures drawn on canvases at load time, no
+  image files: tileable asphalt grain / paving slabs / gravel detail, asphalt wear with repair patches,
+  cracks and oil stains, and a manhole / drain-grate decal atlas), `sky.ts` (a sky dome shaded from
+  the fog colour at the horizon to the zenith, with the sun's disc and glow, dusk glow, the moon and
+  twinkling stars at night), `roads.ts` (City Kit (Roads)
+  pieces: the road polylines become a network joined at shared points and T-junctions;
+  `road-straight` tiles are laid along each segment, swept round the inside corner at bends,
+  `road-intersection` / `road-crossroad` tiles sit at junctions (square to the through road,
+  over a pavement apron) with zebra crossings and traffic lights at big ones, `road-end-round`
+  caps dead ends, and footpaths / dirt tracks are `tile-low` paving; merged per 512 px chunk. The kit
+  material gets world-projected surface detail chosen by palette colour: asphalt grain and wear, patchy
+  worn lane paint, paving slabs on sidewalks, gravel on dirt; manholes and drain grates are decals),
+  `layout.ts`
   (footprints → Kenney city-kit lots, instanced per model and 512 px chunk so off-screen chunks
   are culled), `decor.ts` (chunked merged geometry and instanced props: trees, lamps, benches,
   cars, stalls, bunting, Christmas), `characters.ts` (skinned Kenney Mini Characters with
@@ -181,8 +189,7 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
   in the room state (int16 x/y and a heading byte); kinds come once in the welcome message;
   `accident` / `honk` events are broadcast as `TRAFFIC` messages. The client draws them with
   `city3d/vehicles.ts` (Car Kit models; scooters built from boxes with a Mini Character rider in
-  the `drive` pose; eased between 20 Hz updates, only near the view) and
-  `systems/VehicleViews2D.ts` in 2D.
+  the `drive` pose; eased between 20 Hz updates, only near the view).
 - **Festival (`festival/festival.ts`, shared):** `planFestival` places stalls on street-side
   tiles near the spawn (after Christmas, avoiding its reserved tiles), each with a vendor and
   revellers, plus drummers and bunting lines across roads. Stalls are dynamic blockers; the
@@ -268,10 +275,19 @@ Browser (apps/client)                                Game server (apps/server, C
                                                     └───────────────────────────────────────┘
 ```
 
-- **One room per area.** `defineRoom(AreaRoom).filterBy(['areaId'])`: everyone in an area
-  shares one `WorldSimulation`; a full room (64 players) opens a second instance. Rooms are
-  created on demand and disposed when empty. Area maps are loaded and validated once at
-  startup (`ContentStore`) from the same files the client renders.
+- **One room per area.** `defineRoom(AreaRoom).filterBy(['areaId', 'room'])`: everyone in an
+  area shares one `WorldSimulation`; a full room (64 players) opens a second instance. A private
+  party code (`room`, 4–8 of A–Z/0–9; '' for the public area) gets its own instance of the area.
+  Rooms are created on demand and disposed when empty. Area maps are loaded and validated once
+  at startup (`ContentStore`) from the same files the client renders.
+- **Social** (`shared/social/social.ts`, `AreaRoom`): join options also carry `look` (outfit,
+  synced in the player state) and `near` (an invite link's host: `spawnNear` puts the newcomer
+  next to them). `emote` is rate-limited and relayed to players within 420 px; `kudos` (one per
+  pair per visit) and `gift` (`giveItem`, all-or-nothing between inventories) need the players
+  within 120 px; `report` is rate-limited per IP and written to the server log (filtered like
+  chat) for moderators. Apple hits on other players count in the player state (`hits`). The
+  client tracks the visit summary, the hourly street party (`isPartyTime`, from the world clock)
+  and photos (`WorldRenderer.snapshot`).
 - **WorldSimulation** (`packages/shared/src/sim`) is the authoritative world: collision and
   doors, items, per-player inventories and gifts, people (`NpcSimulation`, now driven by
   every player's position for LOD, greetings and yielding), conversations (one player at a time

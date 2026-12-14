@@ -37,6 +37,15 @@ import {
   type ToastMessage,
   type WelcomeMessage,
   type WorldChange,
+  emoteSchema,
+  giftSchema,
+  kudosSchema,
+  reportSchema,
+  SOCIAL,
+  SOCIAL_CLIENT_MESSAGES,
+  SOCIAL_SERVER_MESSAGES,
+  type EmoteMessage,
+  type ThrowEvent,
 } from '@lifesim/shared';
 import { z } from 'zod';
 import type { ServerConfig } from '../config';
@@ -60,14 +69,22 @@ interface AuthResult {
   readonly name: string;
   readonly gender: PlayerGender;
   readonly ip: string;
+  readonly look: number;
+  /** A friend to spawn next to (from an invite link). */
+  readonly near: string | undefined;
 }
 
 /** How often the world clock (time of day, Christmas) is re-read. */
 const CLOCK_CHECK_MS = 15_000;
+/** "You joined …" is sent this long after the welcome (ms). */
+const JOINED_TOAST_DELAY_MS = 1500;
 /** How long a dropped player's place is kept for them to reconnect. */
 const RECONNECT_WINDOW_S = 20;
 
-const createOptionsSchema = z.object({ areaId: joinOptionsSchema.shape.areaId });
+const createOptionsSchema = z.object({
+  areaId: joinOptionsSchema.shape.areaId,
+  room: joinOptionsSchema.shape.room,
+});
 
 const authOf = (client: Client): AuthResult => client.auth as AuthResult;
 
@@ -84,7 +101,8 @@ function admit(deps: AreaRoomDeps, options: unknown, context: AuthContext): Auth
   const parsed = joinOptionsSchema.safeParse(options);
   if (!parsed.success) throw new ServerError(400, 'Invalid name, gender or area');
   if (!deps.content.get(parsed.data.areaId)) throw new ServerError(404, 'Unknown area');
-  return { name: parsed.data.name, gender: parsed.data.gender, ip };
+  const { name, gender, look, near } = parsed.data;
+  return { name, gender, ip, look, near };
 }
 
 /**
@@ -97,6 +115,8 @@ export class AreaRoom extends Room<{ state: AreaState }> {
   declare protected readonly deps: AreaRoomDeps;
   private sim!: WorldSimulation;
   private areaId = '';
+  /** Private party code ('' for the public area). */
+  private roomCode = '';
   private welcome!: WelcomeMessage;
 
   override messages = {
@@ -142,6 +162,21 @@ export class AreaRoom extends Room<{ state: AreaState }> {
         } satisfies RideRequestMessage);
       }
     }),
+    [SOCIAL_CLIENT_MESSAGES.EMOTE]: validate(emoteSchema, (client, { emote }) => {
+      this.emote(client, emote);
+    }),
+    [SOCIAL_CLIENT_MESSAGES.KUDOS]: validate(kudosSchema, (client, { to }) => {
+      this.kudos(client, to);
+    }),
+    [SOCIAL_CLIENT_MESSAGES.GIFT]: validate(giftSchema, (client, { to, item }) => {
+      const result = this.sim.giveItem(client.sessionId, to, item);
+      this.deliver(client, result.giver);
+      const receiver = this.clients.get(to);
+      if (receiver) this.deliver(receiver, result.receiver);
+    }),
+    [SOCIAL_CLIENT_MESSAGES.REPORT]: validate(reportSchema, (client, { to, reason }) => {
+      this.report(client, to, reason);
+    }),
     [CLIENT_MESSAGES.RIDE_ANSWER]: validate(rideAnswerSchema, (client, { from, accept }) => {
       const result = this.sim.answerRide(client.sessionId, from, accept, Date.now());
       this.deliver(client, result.driver);
@@ -153,6 +188,12 @@ export class AreaRoom extends Room<{ state: AreaState }> {
   private readonly chatLimiter = new RateLimiter(CHAT.BURST, CHAT.PER_MINUTE);
   private readonly signalLimiter = new RateLimiter(VOICE.SIGNAL_BURST, VOICE.SIGNALS_PER_MINUTE);
   private readonly lastChat = new Map<string, { text: string; at: number }>();
+  private readonly emoteLimiter = new RateLimiter(SOCIAL.EMOTE_BURST, SOCIAL.EMOTES_PER_MINUTE);
+  private readonly reportLimiter = new RateLimiter(3, SOCIAL.REPORTS_PER_HOUR / 60);
+  /** Thumbs-ups already given (`from>to`): one per pair per visit. */
+  private readonly kudosGiven = new Set<string>();
+  /** Who threw each apple still in flight (for the apple-fight score). */
+  private readonly throwers = new Map<number, string>();
   private maskChat: (text: string) => string = (text) => text;
 
   override onCreate(options: unknown): void {
@@ -160,6 +201,7 @@ export class AreaRoom extends Room<{ state: AreaState }> {
     const bundle = parsed.success ? this.deps.content.get(parsed.data.areaId) : undefined;
     if (!parsed.success || !bundle) throw new ServerError(404, 'Unknown area');
     this.areaId = bundle.area.id;
+    this.roomCode = parsed.data.room;
     this.maxClients = NET.MAX_PLAYERS_PER_ROOM;
     this.patchRate = NET.TICK_MS;
     this.maxMessagesPerSecond = NET.MAX_MESSAGES_PER_SECOND;
@@ -199,24 +241,38 @@ export class AreaRoom extends Room<{ state: AreaState }> {
     this.clock.setInterval(() => {
       this.syncClock(this.deps.now?.() ?? new Date());
     }, CLOCK_CHECK_MS);
-    this.deps.logger.info('room created', { roomId: this.roomId, areaId: this.areaId });
+    this.deps.logger.info('room created', {
+      roomId: this.roomId,
+      areaId: this.areaId,
+      private: this.roomCode !== '',
+    });
   }
 
   override onAuth(_client: Client, options: unknown, context: AuthContext): AuthResult {
     const auth = admit(this.deps, options, context);
-    if (joinOptionsSchema.parse(options).areaId !== this.areaId) {
+    const join = joinOptionsSchema.parse(options);
+    if (join.areaId !== this.areaId || join.room !== this.roomCode) {
       throw new ServerError(400, 'Invalid join options');
     }
     return auth;
   }
 
   override onJoin(client: Client): void {
-    const { name, gender, ip } = authOf(client);
+    const { name, gender, ip, look, near } = authOf(client);
     this.deps.limiter.acquire(ip);
     const player = this.sim.addPlayer(client.sessionId, name, performance.now());
+    if (near !== undefined && this.sim.spawnNear(client.sessionId, near)) {
+      // After the welcome, once the client listens for toasts.
+      this.clock.setTimeout(() => {
+        client.send(SERVER_MESSAGES.TOAST, {
+          text: `You joined ${near.slice(0, 32)}!`,
+        } satisfies ToastMessage);
+      }, JOINED_TOAST_DELAY_MS);
+    }
     const view = new PlayerState();
     view.name = player.name;
     view.gender = gender;
+    view.look = look;
     this.state.players.set(client.sessionId, view);
     this.syncPlayers();
     client.send(SERVER_MESSAGES.WELCOME, this.welcome);
@@ -231,6 +287,10 @@ export class AreaRoom extends Room<{ state: AreaState }> {
     this.sim.removePlayer(client.sessionId);
     this.state.players.delete(client.sessionId);
     this.lastChat.delete(client.sessionId);
+    for (const key of this.kudosGiven) {
+      const [from, to] = key.split('>');
+      if (from === client.sessionId || to === client.sessionId) this.kudosGiven.delete(key);
+    }
     this.deps.logger.info('player left', { roomId: this.roomId, players: this.state.players.size });
   }
 
@@ -335,6 +395,88 @@ export class AreaRoom extends Room<{ state: AreaState }> {
     target.send(SERVER_MESSAGES.SIGNAL, message);
   }
 
+  /** Shows an emote over the player's head to everyone nearby (themselves included). */
+  private emote(client: Client, emote: EmoteMessage['emote']): void {
+    const me = this.sim.player(client.sessionId);
+    if (!me || !this.emoteLimiter.take(client.sessionId, Date.now())) return;
+    const message: EmoteMessage = { from: client.sessionId, emote };
+    for (const listener of this.clients) {
+      const p = this.sim.player(listener.sessionId);
+      if (p && distance(p.position, me.position) <= SOCIAL.RANGE_PX) {
+        listener.send(SOCIAL_SERVER_MESSAGES.EMOTE, message);
+      }
+    }
+  }
+
+  /** A thumbs-up to a player standing close by: once per pair per visit, shown on their tag. */
+  private kudos(client: Client, to: string): void {
+    const giver = this.sim.player(client.sessionId);
+    const receiver = this.sim.player(to);
+    const view = this.state.players.get(to);
+    if (!giver || !receiver || !view || to === client.sessionId) return;
+    if (!this.sim.areClose(client.sessionId, to)) {
+      client.send(SERVER_MESSAGES.TOAST, {
+        text: `Get closer to ${receiver.name} to give them a thumbs-up.`,
+      } satisfies ToastMessage);
+      return;
+    }
+    const key = `${client.sessionId}>${to}`;
+    if (this.kudosGiven.has(key)) {
+      client.send(SERVER_MESSAGES.TOAST, {
+        text: `You already gave ${receiver.name} a thumbs-up.`,
+      } satisfies ToastMessage);
+      return;
+    }
+    this.kudosGiven.add(key);
+    view.kudos = Math.min(65_535, view.kudos + 1);
+    client.send(SERVER_MESSAGES.TOAST, {
+      text: `👍 You gave ${receiver.name} a thumbs-up!`,
+    } satisfies ToastMessage);
+    this.clients.get(to)?.send(SERVER_MESSAGES.TOAST, {
+      text: `👍 ${giver.name} gave you a thumbs-up!`,
+    } satisfies ToastMessage);
+  }
+
+  /** Records a report for the moderators (the log); the reporter is told it was received. */
+  private report(client: Client, to: string, reason: string): void {
+    const reporter = this.sim.player(client.sessionId);
+    const target = this.sim.player(to);
+    if (!reporter || !target || to === client.sessionId) return;
+    if (!this.reportLimiter.take(authOf(client).ip, Date.now())) {
+      client.send(SERVER_MESSAGES.TOAST, {
+        text: 'You have sent a lot of reports. Please try again later.',
+      } satisfies ToastMessage);
+      return;
+    }
+    const clean = normalizeChatText(reason, this.maskChat) ?? '';
+    this.deps.logger.warn('player reported', {
+      roomId: this.roomId,
+      areaId: this.areaId,
+      reporter: reporter.name,
+      reporterSession: client.sessionId,
+      reported: target.name,
+      reportedSession: to,
+      reason: clean.slice(0, 200),
+    });
+    client.send(SERVER_MESSAGES.TOAST, {
+      text: `Thanks. ${target.name} was reported to the moderators.`,
+    } satisfies ToastMessage);
+  }
+
+  /** The apple fight: a player's apple hitting another player scores them a point. */
+  private scoreApple(event: ThrowEvent): void {
+    if (event.type === 'thrown') {
+      this.throwers.set(event.id, event.by);
+      return;
+    }
+    const by = this.throwers.get(event.id);
+    this.throwers.delete(event.id);
+    if (event.type !== 'hit' || by === undefined) return;
+    if (event.target.kind !== 'player' || event.target.id === by) return;
+    const view = this.state.players.get(by);
+    if (view) view.hits = Math.min(65_535, view.hits + 1);
+  }
+
   /** Sends the acting player their events and applies world changes to the shared state. */
   private deliver(client: Client, result: ActionResult): void {
     for (const event of result.events) {
@@ -407,7 +549,10 @@ export class AreaRoom extends Room<{ state: AreaState }> {
 
   /** Apples in flight, hits and misses, honks and accidents: everyone in the area sees them. */
   private broadcastApples(): void {
-    for (const event of this.sim.drainEvents()) this.broadcast(SERVER_MESSAGES.APPLE, event);
+    for (const event of this.sim.drainEvents()) {
+      this.scoreApple(event);
+      this.broadcast(SERVER_MESSAGES.APPLE, event);
+    }
     for (const event of this.sim.drainTrafficEvents()) {
       this.broadcast(SERVER_MESSAGES.TRAFFIC, event);
     }

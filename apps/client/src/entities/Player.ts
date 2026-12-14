@@ -1,4 +1,3 @@
-import type Phaser from 'phaser';
 import {
   facingFromVector,
   frameDirection,
@@ -10,34 +9,23 @@ import {
   type InputFrame,
   type Vec2,
 } from '@lifesim/shared';
-import { CHARACTER } from '../config/assets';
-import { entityDepth } from '../config/constants';
-import { idleFrame, registerCharacterAnimations, walkAnimKey } from './characterAnimations';
 
 /**
  * Local player. Position is predicted from input frames with the same movement function the
- * authority runs (stepPlayer), and corrected when the authority says otherwise; the sprite is
- * only a view of that state.
+ * authority runs (stepPlayer), and corrected when the authority says otherwise; the 3D world
+ * draws the character from this state.
  */
 export class Player implements Body {
-  readonly sprite: Phaser.GameObjects.Sprite;
   readonly hitbox = PLAYER.HITBOX;
+  /** In the world (after the player has said who they are). */
+  visible = false;
   private feet: Vec2;
   private dir: Direction = 'down';
   private walking = false;
   private riding = false;
 
-  constructor(
-    scene: Phaser.Scene,
-    spawn: Vec2,
-    private textureKey: string,
-  ) {
-    registerCharacterAnimations(scene.anims, textureKey);
+  constructor(spawn: Vec2) {
     this.feet = spawn;
-    this.sprite = scene.add
-      .sprite(spawn.x, spawn.y, textureKey, idleFrame(this.dir))
-      .setOrigin(0.5, CHARACTER.ORIGIN_Y);
-    this.syncView();
   }
 
   get position(): Vec2 {
@@ -57,7 +45,6 @@ export class Player implements Body {
       this.walking = direction.x !== 0 || direction.y !== 0;
       this.feet = stepPlayer(this.feet, frame.keys, frame.dt, grid, frame.dir, this.riding);
     }
-    this.syncView();
   }
 
   /** On a scooter: moves faster (as the authority knows). */
@@ -71,46 +58,20 @@ export class Player implements Body {
 
   /** The authority's position (with unacknowledged input replayed on top). */
   correct(feet: Vec2): void {
-    if (feet.x === this.feet.x && feet.y === this.feet.y) return;
     this.feet = feet;
-    this.syncView();
   }
 
   /** Stops walking (e.g. when a dialog opens). */
   idle(): void {
     this.walking = false;
-    this.syncView();
   }
 
   /** Turns towards a direction (e.g. where an apple is thrown). */
   face(direction: Vec2): void {
-    const dir = facingFromVector(direction, this.dir);
-    if (dir === this.dir) return;
-    this.dir = dir;
-    this.syncView();
-  }
-
-  /** Switches the character sheet (the look chosen when joining). */
-  setLook(textureKey: string): void {
-    if (textureKey === this.textureKey) return;
-    registerCharacterAnimations(this.sprite.scene.anims, textureKey);
-    this.textureKey = textureKey;
-    this.sprite.anims.stop();
-    this.sprite.setTexture(textureKey, idleFrame(this.dir));
-    this.syncView();
+    this.dir = facingFromVector(direction, this.dir);
   }
 
   get isWalking(): boolean {
     return this.walking;
-  }
-
-  private syncView(): void {
-    this.sprite.setPosition(this.feet.x, this.feet.y).setDepth(entityDepth(this.feet.y));
-    if (this.walking) {
-      this.sprite.anims.play(walkAnimKey(this.textureKey, this.dir), true);
-    } else {
-      this.sprite.anims.stop();
-      this.sprite.setFrame(idleFrame(this.dir));
-    }
   }
 }

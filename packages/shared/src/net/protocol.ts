@@ -87,11 +87,23 @@ export type PlayerGender = (typeof PLAYER_GENDERS)[number];
 export const isPlayerGender = (value: unknown): value is PlayerGender =>
   PLAYER_GENDERS.includes(value as PlayerGender);
 
-/** Unknown keys are dropped (the framework may add its own); the known ones are validated. */
+/** Private party rooms: everyone with the same code (and area) plays together. */
+export const ROOM_CODE_PATTERN = /^[A-Z0-9]{4,8}$/;
+/** Highest outfit index (looks are picked per gender from the character models). */
+export const MAX_LOOK = 15;
+
+/**
+ * Unknown keys are dropped (the framework may add its own); the known ones are validated.
+ * `room` is a private party code ('' = the public area), `near` the name of a friend to spawn
+ * next to (from an invite link; ignored when invalid) and `look` the outfit.
+ */
 export const joinOptionsSchema = z.object({
   areaId: z.string().max(64).regex(AREA_ID_PATTERN),
   name: playerNameSchema,
   gender: z.enum(PLAYER_GENDERS),
+  room: z.union([z.string().regex(ROOM_CODE_PATTERN), z.literal('')]).default(''),
+  near: playerNameSchema.optional().catch(undefined),
+  look: z.number().int().min(0).max(MAX_LOOK).default(0),
 });
 export type JoinOptions = z.input<typeof joinOptionsSchema>;
 
@@ -550,6 +562,12 @@ export interface PlayerStateView {
   readonly riding: boolean;
   /** On the back of this player's scooter ('' when not a passenger). */
   readonly driver: string;
+  /** Outfit index (0..MAX_LOOK). */
+  readonly look: number;
+  /** Thumbs-ups received from other players this visit. */
+  readonly kudos: number;
+  /** Apple hits landed on other players this visit (the apple-fight score). */
+  readonly hits: number;
 }
 
 export interface NpcStateView {

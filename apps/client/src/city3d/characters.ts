@@ -49,18 +49,26 @@ const hash = (s: string): number => {
   return h >>> 0;
 };
 
-/** Which Kenney character someone is: by gender, varied by id. */
+/**
+ * Which Kenney character someone is: by gender, varied by id, or the outfit (look) a player
+ * picked (1.. = the n-th look for their gender; 0 = varied by id).
+ */
 export function characterFor(
   assets: CityAssets,
   gender: PlayerGender,
   key: string,
   worker = false,
+  look = 0,
 ): string {
   const all = assets.characterSpecs();
   if (worker && all.some((c) => c.id === 'character-worker')) return 'character-worker';
   const pool = all.filter((c) => c.gender === gender && c.id !== 'character-worker');
-  return pool[hash(key) % Math.max(1, pool.length)]?.id ?? all[0]?.id ?? '';
+  const index = look > 0 ? look - 1 : hash(key);
+  return pool[index % Math.max(1, pool.length)]?.id ?? all[0]?.id ?? '';
 }
+
+/** How many outfits there are for a gender (for the join form). */
+export const OUTFITS_PER_GENDER: Readonly<Record<PlayerGender, number>> = { male: 7, female: 6 };
 
 /**
  * One animated person in the 3D world. The position comes from the game (already smoothed);

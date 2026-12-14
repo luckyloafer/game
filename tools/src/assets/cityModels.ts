@@ -40,7 +40,10 @@ function classify(
     case 'industrial':
       return { kinds: ['industrial'], floors: height < 0.95 ? 1 : height < 1.5 ? 2 : 3 };
     case 'roads':
-      return { kinds: ['lamp'], floors: 1 };
+      if (name.startsWith('light-')) return { kinds: ['lamp'], floors: 1 };
+      if (name.startsWith('road-') || name.startsWith('tile-'))
+        return { kinds: ['road'], floors: 1 };
+      return { kinds: ['prop'], floors: 1 };
     case 'commercial': {
       if (name.startsWith('building-skyscraper')) {
         return { kinds: ['office'], floors: floorsFromHeight };

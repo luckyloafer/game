@@ -1,5 +1,12 @@
 import Phaser from 'phaser';
-import { formatClock, ITEM_IDS, RIDE, TIME_OF_DAY_LABELS, type ItemId } from '@lifesim/shared';
+import {
+  formatClock,
+  ITEM_IDS,
+  ITEMS,
+  RIDE,
+  TIME_OF_DAY_LABELS,
+  type ItemId,
+} from '@lifesim/shared';
 import { AssetKeys, ITEM_FRAME, playerTexture } from '../config/assets';
 import { SceneKeys } from '../config/constants';
 import type { ConnectionStatus, GameEventMap, GameServices } from '../core/services';
@@ -8,6 +15,8 @@ import { Minimap } from '../ui/Minimap';
 import { COLORS, headingStyle, labelStyle, UI_DEPTH, UiKeys, uiTextStyle } from '../ui/theme';
 import type { VoiceState } from '../net/VoiceChat';
 import { ChatPanel } from '../ui/dom/ChatPanel';
+import { showForm } from '../ui/dom/FormDialog';
+import { SocialBar } from '../ui/dom/SocialBar';
 import { Button, KeyCap, panel, RoundButton } from '../ui/widgets';
 import { TouchControls } from '../ui/TouchControls';
 import { NO_MOVE, type TouchAction } from '../ui/touchInput';
@@ -41,7 +50,8 @@ const CONTROLS: readonly [string, string][] = [
   ['Y / N', 'Answer a ride request'],
   ['N', 'Time'],
   ['X', 'Xmas'],
-  ['B', '2D/3D'],
+  ['1–8', 'Emotes'],
+  ['K', 'Photo'],
   ['+/−', 'Zoom'],
   ['M', 'Areas'],
   ['Esc', 'Close / cancel throw'],
@@ -109,7 +119,6 @@ export class UIScene extends Phaser.Scene {
   private zoomOut!: RoundButton;
   private zoomIn!: RoundButton;
   private zoomLabel!: Button;
-  private viewButton!: Button;
   private mapButton!: Button;
   private timeButton!: Button;
   private xmasButton!: Button;
@@ -121,6 +130,9 @@ export class UIScene extends Phaser.Scene {
   private playerCount = 0;
 
   private chat: ChatPanel | undefined;
+  private social: SocialBar | undefined;
+  /** Your items (to pick a gift from). */
+  private items: Partial<Record<ItemId, number>> = {};
   private touch: TouchControls | undefined;
 
   // Prompt (tap it to use) and toast
@@ -258,7 +270,38 @@ export class UIScene extends Phaser.Scene {
       () => {
         this.playerList.setVisible(false);
       },
+      (action, player) => {
+        switch (action) {
+          case 'kudos':
+            bus.emit('kudos-requested', { id: player.id });
+            break;
+          case 'gift':
+            void this.chooseGift(player.id, player.name);
+            break;
+          case 'block':
+            bus.emit('block-toggle-requested', { id: player.id, name: player.name });
+            break;
+          case 'report':
+            this.playerList.setVisible(false);
+            bus.emit('report-requested', { id: player.id, name: player.name });
+            break;
+        }
+      },
     );
+    this.social = new SocialBar({
+      emote: (emote) => {
+        bus.emit('emote-requested', { emote });
+      },
+      photo: () => {
+        bus.emit('photo-requested', null);
+      },
+      invite: () => {
+        bus.emit('invite-requested', null);
+      },
+      room: (mode) => {
+        bus.emit('room-requested', { mode });
+      },
+    });
 
     const unsubscribe = [
       bus.on('area-entered', ({ name, attribution, exitLabel }) => {
@@ -326,6 +369,7 @@ export class UIScene extends Phaser.Scene {
         this.setWorldMapOpen(!this.worldMap.isOpen);
       }),
       bus.on('inventory-changed', ({ items }) => {
+        this.items = items;
         this.renderInventory(items);
       }),
       bus.on('prompt-changed', ({ text }) => {
@@ -348,6 +392,10 @@ export class UIScene extends Phaser.Scene {
       }),
       bus.on('chat-available', ({ available }) => {
         this.chat?.setAvailable(available);
+        this.social?.setVisible(true);
+      }),
+      bus.on('room-changed', ({ code }) => {
+        this.social?.setRoom(code);
       }),
       bus.on('chat-open-requested', () => {
         this.chat?.open();
@@ -387,6 +435,8 @@ export class UIScene extends Phaser.Scene {
       for (const off of unsubscribe) off();
       this.chat?.destroy();
       this.chat = undefined;
+      this.social?.destroy();
+      this.social = undefined;
       this.touch?.destroy();
       this.touch = undefined;
       bus.emit('touch-move', { move: NO_MOVE, vector: null });
@@ -598,10 +648,6 @@ export class UIScene extends Phaser.Scene {
     this.zoomOut = new RoundButton(this, '−', zoom(-1)).setDepth(depth);
     this.zoomIn = new RoundButton(this, '+', zoom(1)).setDepth(depth);
     this.zoomLabel = button('100%', 'grey', zoom(0));
-    this.viewButton = button('2D / 3D view', 'grey', () => {
-      this.setSettingsOpen(false);
-      act('buildings');
-    });
     this.mapButton = button('Map', 'blue', () => {
       this.setSettingsOpen(false);
       this.setWorldMapOpen(true);
@@ -631,6 +677,37 @@ export class UIScene extends Phaser.Scene {
         .setOrigin(0, 0.5)
         .setDepth(depth),
     }));
+  }
+
+  /** Picks one of your items to hand to a player next to you. */
+  private async chooseGift(id: string, name: string): Promise<void> {
+    const owned = ITEM_IDS.filter((item) => (this.items[item] ?? 0) > 0);
+    if (owned.length === 0) {
+      this.showToast('You have nothing to give yet: pick up coins, apples or gifts first.');
+      return;
+    }
+    const first = owned[0] ?? 'coin';
+    const result = await showForm(this.game, {
+      title: `Give ${name} a gift`,
+      message: 'Stand next to them to hand it over.',
+      fields: [
+        {
+          kind: 'select',
+          name: 'item',
+          label: 'Gift',
+          value: first,
+          options: owned.map((item) => ({
+            value: item,
+            label: `${ITEMS[item].name} (you have ${String(this.items[item] ?? 0)})`,
+          })),
+        },
+      ],
+      submitLabel: 'Give',
+      cancelLabel: 'Cancel',
+    });
+    if (result?.action !== 'submit') return;
+    const item = owned.find((i) => i === result.values.item);
+    if (item) this.services.bus.emit('gift-requested', { id, item });
   }
 
   private renderEnvironment({ env, clockMinute }: GameEventMap['world-environment']): void {
@@ -770,7 +847,6 @@ export class UIScene extends Phaser.Scene {
     for (const b of [this.settingsClose, this.zoomOut, this.zoomIn]) b.setVisible(open);
     for (const b of [
       this.zoomLabel,
-      this.viewButton,
       this.mapButton,
       this.timeButton,
       this.xmasButton,
@@ -825,13 +901,7 @@ export class UIScene extends Phaser.Scene {
     const rows: Slot[][] = [
       [player],
       [title(this.sectionTitles.view)],
-      [
-        round(this.zoomOut),
-        button(this.zoomLabel),
-        round(this.zoomIn),
-        button(this.viewButton),
-        button(this.mapButton),
-      ],
+      [round(this.zoomOut), button(this.zoomLabel), round(this.zoomIn), button(this.mapButton)],
       [title(this.sectionTitles.world)],
       [button(this.timeButton), button(this.xmasButton)],
       [title(this.sectionTitles.people)],

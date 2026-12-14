@@ -1,4 +1,5 @@
 import type {
+  EmoteId,
   Environment,
   ItemId,
   MoveInput,
@@ -25,6 +26,9 @@ export interface PlayerMarker {
   readonly y: number;
   readonly self: boolean;
   readonly voice: boolean;
+  /** Thumbs-ups received and apple hits landed this visit. */
+  readonly kudos: number;
+  readonly hits: number;
 }
 
 /** Events flowing between the world simulation and the UI layer. */
@@ -146,6 +150,24 @@ export interface GameEventMap {
   'voice-toggle-requested': null;
   /** World → UI: voice chat state; 'unavailable' offline. */
   'voice-state': { readonly state: VoiceState | 'unavailable'; readonly peers: number };
+  /** UI → world: show an emote over your head. */
+  'emote-requested': { readonly emote: EmoteId };
+  /** UI → world: take a photo of the world (photo mode). */
+  'photo-requested': null;
+  /** UI → world: share an invite link to where you are. */
+  'invite-requested': null;
+  /** UI → world: start a private party room ('new'), or go back to the public area. */
+  'room-requested': { readonly mode: 'new' | 'leave' };
+  /** UI → world: a thumbs-up to a player next to you. */
+  'kudos-requested': { readonly id: string };
+  /** UI → world: give a player next to you one of your items. */
+  'gift-requested': { readonly id: string; readonly item: ItemId };
+  /** UI → world: report a player to the moderators (asks why first). */
+  'report-requested': { readonly id: string; readonly name: string };
+  /** UI → world: block (mute and hide the chat of) a player, or unblock them. */
+  'block-toggle-requested': { readonly id: string; readonly name: string };
+  /** World → UI: the private room you're in (null: the public area). */
+  'room-changed': { readonly code: string | null };
   /** The player's own choice of time of day / festival changed (used offline). */
   'environment-changed': Environment;
 }

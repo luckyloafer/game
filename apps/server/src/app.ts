@@ -100,7 +100,8 @@ export function createGameServer(options: GameServerOptions): Server {
       },
     }),
     rooms: {
-      [AREA_ROOM]: defineRoom(AreaRoom).filterBy(['areaId']),
+      // Private party rooms: the same area with a code gets its own instance.
+      [AREA_ROOM]: defineRoom(AreaRoom).filterBy(['areaId', 'room']),
     },
     routes: createRouter({
       health: createEndpoint('/health', { method: 'GET' }, () =>

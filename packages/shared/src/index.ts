@@ -23,6 +23,7 @@ export * from './interaction/WorldInteractions';
 export * from './net/chat';
 export * from './net/protocol';
 export * from './sim/WorldSimulation';
+export * from './social/social';
 export * from './world/CollisionGrid';
 export * from './world/environment';
 export * from './world/areas';

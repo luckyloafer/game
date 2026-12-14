@@ -3,6 +3,7 @@ import type {
   ChristmasDecorPlan,
   DialogMessage,
   Direction,
+  EmoteId,
   Environment,
   FestivalDecorPlan,
   InputFrame,
@@ -48,6 +49,11 @@ export interface OtherPlayer {
   readonly riding: boolean;
   /** On the back of this player's scooter, or null. */
   readonly driver: string | null;
+  /** Outfit index. */
+  readonly look: number;
+  /** Thumbs-ups received, and apple hits landed, this visit. */
+  readonly kudos: number;
+  readonly hits: number;
 }
 
 /** A car or scooter right now (raw: the renderer smooths it). */
@@ -67,6 +73,9 @@ export interface AuthoritativeSelf {
   /** On a scooter (faster), and whose back seat they're on (null when driving / walking). */
   readonly riding: boolean;
   readonly driver: string | null;
+  /** Thumbs-ups received, and apple hits landed, this visit. */
+  readonly kudos: number;
+  readonly hits: number;
 }
 
 export interface SessionListener {
@@ -85,6 +94,8 @@ export interface SessionListener {
   readonly apple: (event: ThrowEvent) => void;
   /** A vehicle honked or ran into a player (everyone sees these). */
   readonly traffic: (event: TrafficEvent) => void;
+  /** Someone nearby (or you) emoted; `from` is a session id (the local id offline). */
+  readonly emote: (from: string, emote: EmoteId) => void;
   /** Someone nearby asks you (a rider) for a ride. */
   readonly rideRequest: (from: string, name: string) => void;
   /** The connection dropped and is being re-established, or is back (online only). */
@@ -135,6 +146,14 @@ export interface WorldSession {
   /** Says something to the players nearby, or privately to one player (`to`, a session id). */
   chat(text: string, to?: string): void;
   setVoice(enabled: boolean): void;
+  /** Shows an emote over your head to everyone nearby. */
+  emote(emote: EmoteId): void;
+  /** A thumbs-up to a player next to you (once per visit). */
+  kudos(to: string): void;
+  /** Hands one of your items to a player next to you. */
+  gift(to: string, item: ItemId): void;
+  /** Reports a player to the moderators. */
+  report(to: string, reason: string): void;
   signal(to: string, kind: SignalKind, sdp?: string): void;
   /** Called every frame. */
   update(deltaMs: number): void;

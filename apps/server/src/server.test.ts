@@ -9,6 +9,9 @@ import {
   encodeKeys,
   NET,
   SERVER_MESSAGES,
+  SOCIAL,
+  SOCIAL_CLIENT_MESSAGES,
+  SOCIAL_SERVER_MESSAGES,
   type AreaStateView,
   type PlayerGender,
   type WelcomeMessage,
@@ -57,8 +60,19 @@ afterAll(async () => {
   await colyseus.shutdown();
 });
 
-const join = async (name: string, areaId = 'maple-town', gender: PlayerGender = 'female') => {
-  const room = await colyseus.sdk.joinOrCreate<AreaStateView>(AREA_ROOM, { areaId, name, gender });
+const join = async (
+  name: string,
+  areaId = 'maple-town',
+  gender: PlayerGender = 'female',
+  extra: { room?: string; near?: string; look?: number } = {},
+) => {
+  const room = await colyseus.sdk.joinOrCreate<AreaStateView>(AREA_ROOM, {
+    areaId,
+    name,
+    gender,
+    room: '',
+    ...extra,
+  });
   const welcome = room.waitForMessage(SERVER_MESSAGES.WELCOME) as Promise<WelcomeMessage>;
   return { room, welcome: await welcome };
 };
@@ -233,6 +247,42 @@ describe('proximity chat and voice', () => {
     });
     expect(await left).toBe(4002);
     await Promise.all([a.room.leave(), c.room.leave()]);
+  });
+});
+
+describe('playing with friends', () => {
+  it('keeps private rooms apart and puts invited friends next to their host', async () => {
+    const pub = await join('Asha');
+    const host = await join('Ben', 'maple-town', 'male', { room: 'K7Q2M', look: 3 });
+    expect(host.room.roomId).not.toBe(pub.room.roomId);
+    host.room.send(CLIENT_MESSAGES.TELEPORT, { x: 40 * 32, y: 12 * 32 });
+    await host.room.waitForMessage(SERVER_MESSAGES.TOAST);
+    const guest = await join('Cara', 'maple-town', 'female', { room: 'K7Q2M', near: 'ben' });
+    expect(guest.room.roomId).toBe(host.room.roomId);
+    for (let i = 0; i < 10 && guest.room.state.players.size < 2; i++) {
+      await guest.room.waitForNextPatch();
+    }
+    const b = guest.room.state.players.get(host.room.sessionId);
+    const c = guest.room.state.players.get(guest.room.sessionId);
+    expect(b?.look).toBe(3);
+    expect(Math.hypot((b?.x ?? 0) - (c?.x ?? 0), (b?.y ?? 0) - (c?.y ?? 0))).toBeLessThan(
+      SOCIAL.GIFT_RANGE_PX,
+    );
+    await Promise.all([pub.room.leave(), host.room.leave(), guest.room.leave()]);
+  });
+
+  it('shares emotes nearby and counts one thumbs-up per player', async () => {
+    const a = await join('Asha');
+    const b = await join('Ben');
+    const emotes = inbox(b.room, SOCIAL_SERVER_MESSAGES.EMOTE);
+    a.room.send(SOCIAL_CLIENT_MESSAGES.EMOTE, { emote: 'dance' });
+    a.room.send(SOCIAL_CLIENT_MESSAGES.KUDOS, { to: b.room.sessionId });
+    a.room.send(SOCIAL_CLIENT_MESSAGES.KUDOS, { to: b.room.sessionId });
+    await settle();
+    await a.room.waitForNextPatch();
+    expect(emotes).toEqual([{ from: a.room.sessionId, emote: 'dance' }]);
+    expect(a.room.state.players.get(b.room.sessionId)?.kudos).toBe(1);
+    await Promise.all([a.room.leave(), b.room.leave()]);
   });
 });
 

@@ -49,6 +49,7 @@ import {
 } from '../world/reachability';
 import type { RoadPath } from '../world/roads';
 import { createCollisionGrid, type WorldMapData } from '../world/worldMap';
+import { SOCIAL } from '../social/social';
 
 /** A parsed, validated map: everything the simulation needs. */
 export interface WorldContent {
@@ -506,6 +507,69 @@ export class WorldSimulation {
       this.talkPartner.delete(npcId);
       this.npcs.endTalk(npcId);
     }
+  }
+
+  /**
+   * Hands one item from one player to another standing next to them. Both see what happened
+   * (and their new inventories).
+   */
+  giveItem(
+    fromId: string,
+    toId: string,
+    item: ItemId,
+  ): { readonly giver: ActionResult; readonly receiver: ActionResult } {
+    const from = this.players.get(fromId);
+    const to = this.players.get(toId);
+    if (!from || !to || from === to) return { giver: NOTHING, receiver: NOTHING };
+    const name = ITEMS[item].name.toLowerCase();
+    if (distance(from.position, to.position) > SOCIAL.GIFT_RANGE_PX) {
+      return { giver: toast(`Get closer to ${to.name} to give them a gift.`), receiver: NOTHING };
+    }
+    if (from.inventory.get(item) < 1) {
+      return { giver: toast(`You have no ${name} to give.`), receiver: NOTHING };
+    }
+    if (!to.inventory.canAdd(item, 1)) {
+      return { giver: toast(`${to.name} can't carry any more.`), receiver: NOTHING };
+    }
+    from.inventory.remove(item, 1);
+    to.inventory.add(item, 1);
+    return {
+      giver: {
+        events: [
+          { type: 'toast', text: `🎁 You gave ${to.name} a ${name}.` },
+          { type: 'inventory', items: from.inventory.snapshot() },
+        ],
+      },
+      receiver: {
+        events: [
+          { type: 'toast', text: `🎁 ${from.name} gave you a ${name}!` },
+          { type: 'inventory', items: to.inventory.snapshot() },
+        ],
+      },
+    };
+  }
+
+  /** Whether two players are close enough for a thumbs-up or a gift. */
+  areClose(aId: string, bId: string): boolean {
+    const a = this.players.get(aId);
+    const b = this.players.get(bId);
+    return !!a && !!b && distance(a.position, b.position) <= SOCIAL.GIFT_RANGE_PX;
+  }
+
+  /** Puts a newly joined player next to a friend (by name), when that friend is here. */
+  spawnNear(id: string, friendName: string): boolean {
+    const p = this.players.get(id);
+    if (!p) return false;
+    const key = friendName.toLowerCase();
+    const friend = [...this.players.values()].find((o) => o !== p && o.name.toLowerCase() === key);
+    if (!friend) return false;
+    const destination = resolveTeleport(this.grid, this.reachable, {
+      x: friend.position.x + 28,
+      y: friend.position.y + 8,
+    });
+    if (!destination) return false;
+    p.position = destination;
+    return true;
   }
 
   /** Moves a player as close as possible to a point they can walk to (map/minimap clicks). */

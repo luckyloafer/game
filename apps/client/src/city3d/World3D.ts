@@ -29,9 +29,6 @@ const FOLLOW_RATE = 2.6;
 /** Only walking at least this much forwards (cos of the angle off straight ahead) turns it. */
 const FOLLOW_MIN_ALONG = 0.3;
 
-/** Whether players want the 3D world (B toggles it; kept while the page is open). */
-let preferred = true;
-
 export interface World3DInput {
   readonly scene: Phaser.Scene;
   readonly map: Phaser.Tilemaps.Tilemap;
@@ -157,24 +154,22 @@ function layerIds(input: World3DInput, name: string): Int32Array {
  * Phaser HUD and holds the camera the player turns and zooms. The scene feeds it every frame.
  */
 export class World3D {
-  private enabled = false;
   yaw = 0;
   pitch = DEFAULT_PITCH;
   private zoom = 1;
   private following = true;
 
   private constructor(
-    private readonly input: World3DInput,
+    scene: Phaser.Scene,
     private readonly renderer: WorldRenderer,
   ) {
-    input.scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.setEnabled(false);
+    scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.renderer.dispose();
     });
-    this.setEnabled(preferred);
+    this.renderer.setVisible(true);
   }
 
-  /** Builds the 3D world, or returns null when 3D isn't available (no WebGL, assets missing). */
+  /** Builds the 3D world, or returns null when it can't be shown (no WebGL, assets missing). */
   static async create(input: World3DInput): Promise<World3D | null> {
     const canvas = input.scene.game.canvas;
     const parent = canvas.parentElement;
@@ -190,16 +185,12 @@ export class World3D {
         renderer.dispose();
         return null;
       }
-      return new World3D(input, renderer);
+      return new World3D(input.scene, renderer);
     } catch (error: unknown) {
-      console.warn('3D world unavailable; showing the 2D map', error);
+      console.error('Could not build the 3D world', error);
       renderer?.dispose();
       return null;
     }
-  }
-
-  get isEnabled(): boolean {
-    return this.enabled;
   }
 
   /** Camera distance for the HUD's zoom level. */
@@ -232,7 +223,7 @@ export class World3D {
    * turning left or right really turns instead of the camera undoing it.
    */
   follow(direction: Vec2 | null, dt: number): void {
-    if (!this.following || !direction || !this.enabled) return;
+    if (!this.following || !direction) return;
     const forward = { x: -Math.sin(this.yaw), y: -Math.cos(this.yaw) };
     const along = direction.x * forward.x + direction.y * forward.y;
     if (along <= FOLLOW_MIN_ALONG) return;
@@ -243,20 +234,7 @@ export class World3D {
 
   /** The ground point (world px) under a screen point (CSS px), or null (e.g. the sky). */
   groundAt(screenX: number, screenY: number): Vec2 | null {
-    return this.enabled ? this.renderer.groundAt(screenX, screenY) : null;
-  }
-
-  setEnabled(enabled: boolean): void {
-    this.enabled = enabled;
-    preferred = enabled;
-    this.renderer.setVisible(enabled);
-    // The 2D world stays simulated (and is the fallback view) but isn't drawn under the 3D one.
-    this.input.scene.cameras.main.setVisible(!enabled);
-  }
-
-  toggle(): boolean {
-    this.setEnabled(!this.enabled);
-    return this.enabled;
+    return this.renderer.groundAt(screenX, screenY);
   }
 
   get renderers(): WorldRenderer {
@@ -264,7 +242,6 @@ export class World3D {
   }
 
   frame(dt: number, frame: Omit<FrameInput, 'camera'>): void {
-    if (!this.enabled) return;
     this.renderer.frame(dt, {
       ...frame,
       camera: { yaw: this.yaw, pitch: this.pitch, distance: BASE_DISTANCE / this.zoom },
@@ -276,7 +253,6 @@ export class World3D {
    * so "up" always walks away from the camera.
    */
   toWorld(sx: number, sy: number): Vec2 {
-    if (!this.enabled) return { x: sx, y: sy };
     const c = Math.cos(this.yaw);
     const s = Math.sin(this.yaw);
     return { x: sx * c + sy * s, y: -sx * s + sy * c };
