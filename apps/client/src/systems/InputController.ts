@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import type { MoveInput } from '@lifesim/shared';
+import type { MoveInput, Vec2 } from '@lifesim/shared';
 import { NO_MOVE, type TouchAction } from '../ui/touchInput';
 
 type Key = Phaser.Input.Keyboard.Key;
@@ -37,6 +37,7 @@ export class InputController {
   private buildingsQueued = false;
   private zoomQueued: ZoomStep | null = null;
   private virtualMove: MoveInput = NO_MOVE;
+  private stick: Vec2 | null = null;
   private readonly turnLeft: Key;
   private readonly turnRight: Key;
   /** When the throw button went down (ms), while it is held. */
@@ -73,7 +74,8 @@ export class InputController {
       this.voiceQueued = true;
     });
     onPress([K.ESC], () => {
-      this.cancelQueued = true;
+      // Esc first drops a throw being aimed; otherwise it closes things.
+      if (!this.cancelCharge()) this.cancelQueued = true;
     });
     onPress([K.M], () => {
       this.changeAreaQueued = true;
@@ -126,9 +128,15 @@ export class InputController {
     };
   }
 
-  /** The on-screen joystick (touch devices), combined with the keyboard. */
-  setVirtualMove(move: MoveInput): void {
+  /** The on-screen move stick (touch devices), combined with the keyboard. */
+  setVirtualMove(move: MoveInput, vector: Vec2 | null = null): void {
     this.virtualMove = move;
+    this.stick = vector;
+  }
+
+  /** The move stick's exact direction (screen space, y down) while it is pushed; else null. */
+  readStick(): Vec2 | null {
+    return this.stick;
   }
 
   /** An on-screen button press, handled exactly like its key. */
@@ -146,16 +154,14 @@ export class InputController {
       case 'exit':
         this.changeAreaQueued = true;
         break;
-      case 'throw-start':
-        this.startCharge();
-        break;
-      case 'throw-end':
-        this.releaseCharge();
-        break;
-      case 'throw-cancel':
-        this.chargeSince = null;
-        break;
     }
+  }
+
+  /** Drops a throw being charged (Esc, right-click). True if there was one. */
+  cancelCharge(): boolean {
+    const charging = this.chargeSince !== null;
+    this.chargeSince = null;
+    return charging;
   }
 
   /** -1 / 0 / 1 while a camera-turn key is held. */

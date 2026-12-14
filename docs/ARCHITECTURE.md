@@ -122,6 +122,9 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
 - **Movement:** `moveWithCollision` normalises input (no faster diagonals), clamps the time
   step, sub-steps at ≤ 4 px to prevent tunnelling, and resolves X then Y so characters slide
   along walls. It is deterministic, so a server can re-run it to validate client movement.
+  An input frame walks in any direction: its optional `dir` (1/256 of a turn, looked up in a
+  table of rounded unit vectors so browser and server agree to the bit) wins over the 4 key
+  bits, which still say "moving" and give the 8-way fallback (`frameDirection`).
 - **Collision:** `CollisionGrid` = static blockers from tiles with `collides=true` + dynamic
   blockers (closed doors). Out-of-bounds is always blocked.
 - **Interactions:** `WorldInteractions.interact()` re-validates the target (exists, not
@@ -133,9 +136,14 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
   its own canvas behind Phaser's transparent canvas; in 3D the WorldScene main camera is hidden
   and only the UIScene HUD draws on top (2D mode is the classic tile view). `World3D` is the
   Phaser glue: it derives the scene input from the tilemap (ground/decor tile ids, roads, props
-  read from decor tiles, stall positions), mounts the canvases and owns the orbit camera
-  (yaw/pitch/zoom; screen input is rotated by the yaw so WASD and the joystick move relative to
-  the camera, snapped to 8 directions). `WorldRenderer` builds the scene: `ground.ts` (one
+  read from decor tiles, stall positions), mounts the canvases and owns the camera
+  (yaw/pitch/zoom; screen input is rotated by the yaw so WASD and the move stick walk relative
+  to the camera at their exact angle, sent as `dir`). By default it is a third-person camera
+  that eases round behind the player while they walk forwards (`follow`, scaled by how
+  straight ahead they go; sideways or backwards steps leave it, so turning isn't undone);
+  turning it by hand (`orbit`: drag,
+  Z/C) stops following until `resetCamera` (the HUD's Camera button, or `0`). The renderer
+  looks a little ahead of the player and sets the far plane to the fog distance. `WorldRenderer` builds the scene: `ground.ts` (one
   plane whose shader looks tiles up in an RGBA tile-id texture, plus road strips), `layout.ts`
   (footprints → Kenney city-kit lots, instanced per model and 512 px chunk so off-screen chunks
   are culled), `decor.ts` (chunked merged geometry and instanced props: trees, lamps, benches,
@@ -153,7 +161,27 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
   fall (stun) — applied by `NpcSimulation.hit` or to the player (`stunnedUntil`; inputs are
   ignored meanwhile). Events (`thrown`, `hit`, `landed`) are drained each tick and broadcast as
   `APPLE` messages (offline, LocalSession forwards them directly); reactions are synced in the
-  state so late joiners see people lying on the ground.
+  state so late joiners see people lying on the ground. Aiming is client-side: the throw stick
+  (screen vector → world via the camera yaw, power from how far it is pushed) or F held with
+  the mouse (`World3D.groundAt` raycasts the pointer onto the ground; power from hold time).
+  The aim is drawn as an arrow as long as the throw's range, the player's character turns
+  to it, and the exact direction is sent; letting go in the stick's middle, Esc or a
+  right-click cancels. Every client turns the thrower towards the apple's flight.
+- **Traffic (`sim/traffic.ts`, shared):** `RoadGraph` turns the asphalt road polylines (≥ 32 px
+  wide) into a graph — vertices within 2.5 px merge, and a road ending on the side of another is
+  split into a T-junction. `TrafficSimulation` (seeded, owned by `WorldSimulation`) places one
+  vehicle per ~1000 px of road (max 150, 40 % near the spawn) and drives them on the left lane
+  offset, choosing at junctions with a bias for straight on. Each tick a vehicle's target speed
+  drops for the vehicle ahead in its lane (gap + braking distance), for NPCs walking in front
+  (it waits up to 2.5 s, then edges past) and, when it is already slow, for players. Above
+  35 px/s it can't stop: a player inside its footprint is an `Accident` — `WorldSimulation`
+  pushes them out of the lane and stuns them (`reaction` fall / stumble, like an apple hit); the
+  vehicle stops for 2.5 s and the player is immune for 4.5 s. Positions sync as `vehicles`
+  in the room state (int16 x/y and a heading byte); kinds come once in the welcome message;
+  `accident` / `honk` events are broadcast as `TRAFFIC` messages. The client draws them with
+  `city3d/vehicles.ts` (Car Kit models; scooters built from boxes with a Mini Character rider in
+  the `drive` pose; eased between 20 Hz updates, only near the view) and
+  `systems/VehicleViews2D.ts` in 2D.
 - **Festival (`festival/festival.ts`, shared):** `planFestival` places stalls on street-side
   tiles near the spawn (after Christmas, avoiding its reserved tiles), each with a vendor and
   revellers, plus drummers and bunting lines across roads. Stalls are dynamic blockers; the
@@ -164,13 +192,12 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
   renders with a fallback); body text uses the system UI font for readability. Names and
   messages that come from data or players (place and map names, prompts, toasts) use the bold
   body font (`labelStyle`): at small canvas sizes Kenney Future's K and X look like H.
-- **HUD layout (`UIScene`):** only the minimap card, a Settings button and (touch) the
-  joystick (`ui/TouchControls`) stay on screen. The Settings panel is a modal whose contents
-  (player info, zoom, view, map, players, time, Christmas, voice, chat, exit, key list) flow
-  into rows that fit the screen width. Touch screens need no other buttons: the prompt and
-  dialogs are tappable (they emit the `interact` touch action), and a press on the world that
-  stays within 8 px charges a throw (`throw-start` / `throw-end`), while one that moves turns
-  the camera and cancels it (`throw-cancel`).
+- **HUD layout (`UIScene`):** only the minimap card, the Settings and Camera buttons and (touch)
+  the move and throw sticks (`ui/TouchControls`) stay on screen. The Settings panel is a modal
+  whose contents (player info, zoom, view, map, players, time, Christmas, voice, chat, exit,
+  key list) flow into rows that fit the screen width. The prompt and dialogs are tappable
+  (they emit the `interact` touch action); the throw stick sends `throw-aim` / `throw-release`;
+  dragging the world turns the camera (`camera-drag`).
 - **Input:** action keys are latched from key-down events (not polled), so fast taps are never
   lost and OS key-repeat does not re-trigger actions. Zoom keys match the produced character
   (`+`, `-`, `0`), so they work across keyboard layouts and browsers.

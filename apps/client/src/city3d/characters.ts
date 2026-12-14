@@ -8,7 +8,7 @@ const MODEL_HEIGHT = 0.75;
 const TURN_RATE = 12;
 const FADE_S = 0.15;
 
-export type CharacterPose = 'idle' | 'walk' | 'run' | 'work' | 'cheer';
+export type CharacterPose = 'idle' | 'walk' | 'run' | 'work' | 'cheer' | 'drive';
 
 export interface CharacterState {
   readonly x: number;
@@ -16,6 +16,8 @@ export interface CharacterState {
   readonly facing: Direction;
   readonly pose: CharacterPose;
   readonly reaction: Reaction | null;
+  /** Face this way (radians, `atan2(dx, dy)`), e.g. while aiming a throw; else follow movement. */
+  readonly heading?: number | null;
 }
 
 const FACING_ANGLE: Readonly<Record<Direction, number>> = {
@@ -32,6 +34,7 @@ const CLIPS = {
   run: 'sprint',
   work: 'interact-right',
   cheer: 'emote-yes',
+  drive: 'drive',
   throw: 'attack-melee-right',
   flinch: 'emote-no',
   stumble: 'fall',
@@ -71,6 +74,7 @@ export class CharacterView {
   private heading = 0;
   private last: { x: number; y: number } | null = null;
   private throwFor = 0;
+  private throwHeading: number | null = null;
   private flinchFor = 0;
   private shadow = true;
 
@@ -96,9 +100,10 @@ export class CharacterView {
     }
   }
 
-  /** Plays the throwing animation once. */
-  throwApple(): void {
+  /** Plays the throwing animation once, turned the way the apple flies. */
+  throwApple(heading?: number): void {
     this.throwFor = 0.5;
+    this.throwHeading = heading ?? null;
     this.restart('throw');
   }
 
@@ -129,6 +134,10 @@ export class CharacterView {
       this.heading = target;
     }
     this.last = { x: state.x, y: state.y };
+    if (state.reaction === null) {
+      if (state.heading !== undefined && state.heading !== null) target = state.heading;
+      else if (this.throwFor > 0 && this.throwHeading !== null) target = this.throwHeading;
+    }
     let delta = target - this.heading;
     delta = Math.atan2(Math.sin(delta), Math.cos(delta));
     this.heading += delta * Math.min(1, dt * TURN_RATE);

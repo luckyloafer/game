@@ -6,6 +6,7 @@ import {
   npcRole,
   PLACE_CATEGORIES,
   THROW,
+  throwRange,
   type BuildingFootprint,
   type ChristmasDecorPlan,
   type DoorInteractable,
@@ -19,6 +20,7 @@ import {
   type RoadPath,
   type ThrowEvent,
   type TimeOfDay,
+  type TrafficEvent,
   type Vec2,
 } from '@lifesim/shared';
 import type { NpcLive, OtherPlayer } from '../net/WorldSession';
@@ -37,6 +39,7 @@ import {
 import { buildGround, buildRoads, type GroundInput } from './ground';
 import { LabelLayer } from './labels';
 import { layoutCity, segmentHitsBlock, type Block, type CityLayout } from './layout';
+import { VehicleViews, type VehicleInput } from './vehicles';
 
 const T = 32;
 /** Phones (high-density screens): cheaper shadows and no multisampling. */
@@ -52,6 +55,8 @@ const MAX_CROWD = DENSE_SCREEN ? 40 : 60;
 const CROWD_SHADOW_PX = 360;
 /** Place names show this close to you (px); people's speech and stall names only when nearby. */
 const PLACE_RANGE_PX = 300;
+/** Horns are shown this close to you (px). */
+const HONK_RANGE_PX = 520;
 const LAMP_LIGHTS = 6;
 const ICONS_URL = 'assets/sprites/icons.png';
 const EMOTES_URL = 'assets/sprites/emotes.png';
@@ -94,6 +99,15 @@ export interface SelfView {
   readonly reaction: Reaction | null;
   readonly gender: PlayerGender;
   readonly name: string;
+  /** Turned this way (radians, as `atan2(dx, dy)`) while aiming or throwing; else null. */
+  readonly heading: number | null;
+}
+
+/** A throw being aimed: unit direction (world) and power 0..1. */
+export interface AimView {
+  readonly x: number;
+  readonly y: number;
+  readonly power: number;
 }
 
 export interface FrameInput {
@@ -110,8 +124,10 @@ export interface FrameInput {
   /** Chat lines over heads: speaker key → text. */
   readonly chat: ReadonlyMap<string, string>;
   readonly env: Environment | null;
-  /** Throw charge 0..1 while the button is held. */
-  readonly charge: number | null;
+  /** The throw being aimed (drawn as an arrow from the player to where it lands), if any. */
+  readonly aim: AimView | null;
+  /** Cars and scooters on the roads. */
+  readonly vehicles: VehicleInput;
   readonly camera: { readonly yaw: number; readonly pitch: number; readonly distance: number };
 }
 
@@ -226,7 +242,13 @@ export class WorldRenderer {
   private readonly doorOpen = new Map<number, boolean>();
   private readonly items = new Map<number, THREE.Object3D>();
   private readonly ring: THREE.Mesh;
+  private readonly aimArrow: THREE.Group;
+  private readonly aimShaft: THREE.Mesh;
+  private readonly aimHead: THREE.Mesh;
+  private readonly aimMaterial: THREE.MeshBasicMaterial;
+  private readonly raycaster = new THREE.Raycaster();
   private readonly people = new Map<string, CharacterView>();
+  private vehicleViews: VehicleViews | null = null;
   private readonly flights = new Map<number, Flight>();
   private readonly bursts: Burst[] = [];
   private nextFirework = 0;
@@ -272,6 +294,37 @@ export class WorldRenderer {
     );
     this.ring.visible = false;
     this.scene.add(this.ring);
+
+    // The aiming arrow: a flat shaft and head on the ground, drawn over everything.
+    this.aimMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffd32a,
+      transparent: true,
+      opacity: 0.85,
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    // Unit shaft along +Z from the origin; scaled to the throw's length each frame.
+    this.aimShaft = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5),
+      this.aimMaterial,
+    );
+    const head = new THREE.Shape();
+    head.moveTo(-11, 0);
+    head.lineTo(11, 0);
+    head.lineTo(0, 18);
+    head.closePath();
+    this.aimHead = new THREE.Mesh(
+      new THREE.ShapeGeometry(head).rotateX(Math.PI / 2),
+      this.aimMaterial,
+    );
+    this.aimArrow = new THREE.Group();
+    this.aimArrow.add(this.aimShaft, this.aimHead);
+    this.aimArrow.renderOrder = 20;
+    this.aimShaft.renderOrder = 20;
+    this.aimHead.renderOrder = 20;
+    this.aimArrow.visible = false;
+    this.scene.add(this.aimArrow);
   }
 
   setVisible(visible: boolean): void {
@@ -316,6 +369,7 @@ export class WorldRenderer {
     this.lamps = input.lamps;
     this.scene.add(this.buildBatches(batches, 34));
     this.buildDoors(input);
+    this.vehicleViews = new VehicleViews(this.scene, assets);
     this.places = input.interactables.flatMap((it) =>
       it.place && it.place.category !== 'house' && it.place.name
         ? [{ x: it.position.x, y: it.position.y, place: it.place }]
@@ -352,6 +406,14 @@ export class WorldRenderer {
     this.scene.add(this.christmasGroup);
   }
 
+  /** A horn (shown over the vehicle) or an accident (a bump, and a shake if it was you). */
+  onTraffic(event: TrafficEvent, selfKey: string): void {
+    this.vehicleViews?.honk(event.vehicle);
+    if (event.type !== 'accident') return;
+    if (event.player === selfKey) this.shake = 14;
+    this.crash(event.x, event.y);
+  }
+
   /** Shows an apple flying, splatting on someone, or dropping to the ground. */
   onApple(event: ThrowEvent, selfKey: string): void {
     const assets = this.assets;
@@ -376,7 +438,8 @@ export class WorldRenderer {
           restUntil: null,
         });
         const thrower = event.by === selfKey ? 'self' : `p:${event.by}`;
-        this.people.get(thrower)?.throwApple();
+        // The thrower turns the way the apple flies.
+        this.people.get(thrower)?.throwApple(Math.atan2(event.dx, event.dy));
         break;
       }
       case 'hit': {
@@ -423,6 +486,13 @@ export class WorldRenderer {
     this.updateLighting(dt, f.env);
     this.updateDoorsAndItems(f);
     this.updatePeople(dt, f);
+    this.vehicleViews?.update(
+      dt,
+      f.vehicles,
+      { x: this.focus.x, y: this.focus.z },
+      Math.max(CROWD_RADIUS_PX, f.camera.distance * 1.4),
+    );
+    this.updateAim(f);
     this.updateFades(dt, f);
     this.updateFlights(dt);
     this.updateFireworks(dt);
@@ -430,8 +500,42 @@ export class WorldRenderer {
     this.renderer.render(this.scene, this.camera);
   }
 
+  /** The ground point (world px) under a point on the canvas (CSS px), or null. */
+  groundAt(screenX: number, screenY: number): Vec2 | null {
+    const width = this.canvas.clientWidth;
+    const height = this.canvas.clientHeight;
+    if (width === 0 || height === 0) return null;
+    const ndc = new THREE.Vector2((screenX / width) * 2 - 1, 1 - (screenY / height) * 2);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const { origin, direction } = this.raycaster.ray;
+    if (direction.y >= -1e-4) return null;
+    const t = -origin.y / direction.y;
+    return { x: origin.x + direction.x * t, y: origin.z + direction.z * t };
+  }
+
+  /** The arrow from the player to where the apple would land, yellow to red with power. */
+  private updateAim(f: FrameInput): void {
+    const aim = f.aim;
+    const me = f.self;
+    if (!aim || !me) {
+      this.aimArrow.visible = false;
+      return;
+    }
+    const length = throwRange(aim.power);
+    const head = 18;
+    const start = 14;
+    this.aimArrow.visible = true;
+    this.aimArrow.position.set(me.x, 1.5, me.y);
+    this.aimArrow.rotation.y = Math.atan2(aim.x, aim.y);
+    this.aimShaft.position.z = start;
+    this.aimShaft.scale.set(6, 1, Math.max(1, length - head - start));
+    this.aimHead.position.z = length - head;
+    this.aimMaterial.color.setHex(0xffd32a).lerp(new THREE.Color(0xff3b2f), aim.power);
+  }
+
   dispose(): void {
     this.disposed = true;
+    this.vehicleViews?.dispose();
     for (const view of this.people.values()) view.dispose();
     this.people.clear();
     this.scene.traverse((obj) => {
@@ -643,7 +747,13 @@ export class WorldRenderer {
 
   private updateCamera(dt: number, f: FrameInput): void {
     const { yaw, pitch, distance } = f.camera;
-    const goal = new THREE.Vector3(f.focus.x, 16, f.focus.y);
+    // Third person: look a little ahead of the player, so they stand in the lower half.
+    const ahead = Math.min(60, distance * 0.18);
+    const goal = new THREE.Vector3(
+      f.focus.x - Math.sin(yaw) * ahead,
+      18,
+      f.focus.y - Math.cos(yaw) * ahead,
+    );
     if (!this.focusReady || goal.distanceTo(this.focus) > 600) {
       this.focus.copy(goal);
       this.focusReady = true;
@@ -666,6 +776,12 @@ export class WorldRenderer {
     if (fog instanceof THREE.Fog) {
       fog.near = distance * 2.2;
       fog.far = distance * 5 + 1200;
+      // Nothing beyond the fog is visible: don't draw it (a low camera sees far).
+      const far = fog.far + 100;
+      if (Math.abs(this.camera.far - far) > 1) {
+        this.camera.far = far;
+        this.camera.updateProjectionMatrix();
+      }
     }
 
     // Sun and shadows follow the view; far out, shadows go (blurry and costly).
@@ -783,6 +899,7 @@ export class WorldRenderer {
         facing: f.self.facing,
         pose: f.self.moving ? 'walk' : 'idle',
         reaction: f.self.reaction,
+        heading: f.self.heading,
       });
     }
     for (const p of f.others) {
@@ -1004,6 +1121,23 @@ export class WorldRenderer {
   }
 
   /** Bits of apple flying off where it hit. */
+  /** A bump: dust and sparks where a vehicle ran into someone. */
+  private crash(x: number, y: number): void {
+    const count = 26;
+    const positions = new Float32Array(count * 3);
+    const velocities = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions.set([x, 8, y], i * 3);
+      const a = Math.random() * Math.PI * 2;
+      const s = 50 + Math.random() * 110;
+      velocities.set([Math.cos(a) * s, 40 + Math.random() * 120, Math.sin(a) * s], i * 3);
+      const c = i % 4 === 0 ? [1, 0.85, 0.3] : [0.75, 0.72, 0.68];
+      colors.set(c, i * 3);
+    }
+    this.addBurst(positions, velocities, colors, 0.9, 7, THREE.NormalBlending);
+  }
+
   private splat(x: number, y: number, height: number): void {
     const count = 14;
     const positions = new Float32Array(count * 3);
@@ -1082,7 +1216,7 @@ export class WorldRenderer {
     };
     const me = f.self;
     const dist = (x: number, y: number) => (me ? Math.hypot(x - me.x, y - me.y) : Infinity);
-    const head = 40;
+    const head = 33;
     for (const p of f.others) {
       const s = screen(p.position.x, p.position.y, head);
       if (!s) continue;
@@ -1095,16 +1229,6 @@ export class WorldRenderer {
       const s = screen(me.x, me.y, head);
       if (s) labels.show('name:@self', 'self', me.name, s.x, s.y);
       if (s && line) labels.show('chat:@self', 'chat', line, s.x, s.y - 22);
-      if (s && f.charge !== null) {
-        const n = Math.round(f.charge * 8);
-        labels.show(
-          'charge',
-          'charge',
-          `${'■'.repeat(n)}${'□'.repeat(8 - n)}`,
-          s.x,
-          s.y - (line ? 48 : 22),
-        );
-      }
     }
     for (const profile of f.people) {
       const live = f.npc(profile.id);
@@ -1142,6 +1266,12 @@ export class WorldRenderer {
         columns: PLACE_CATEGORIES.length,
       });
       shown++;
+    }
+    // Horns: a word over the vehicle, when it is close enough to hear.
+    for (const honk of this.vehicleViews?.honking() ?? []) {
+      if (dist(honk.x, honk.y) > HONK_RANGE_PX) continue;
+      const s = screen(honk.x, honk.y, 40);
+      if (s) labels.show(`honk:${String(honk.id)}`, 'speech', 'Beep beep!', s.x, s.y);
     }
     labels.end();
   }

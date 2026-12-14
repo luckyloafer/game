@@ -1,4 +1,4 @@
-import { INTERACTION, PLAYER } from '../constants/game';
+import { INTERACTION, MAX_DELTA_SECONDS, PLAYER } from '../constants/game';
 import {
   christmasInputFor,
   planChristmas,
@@ -18,11 +18,10 @@ import { distance, type Vec2 } from '../math/vector';
 import {
   facingFromVector,
   hitboxRect,
-  inputToDirection,
   moveWithCollision,
   type Direction,
 } from '../movement/movement';
-import { decodeKeys, NET, type InputFrame, type NpcProfile } from '../net/protocol';
+import { frameDirection, NET, type InputFrame, type NpcProfile } from '../net/protocol';
 import { npcDialogue, type KnownPlace } from '../npc/dialogue';
 import { NPC_TUNING, NpcSimulation } from '../npc/NpcSimulation';
 import { isNpcPresent } from '../npc/roles';
@@ -41,6 +40,7 @@ import {
   type ThrowEvent,
   type ThrowTarget,
 } from './throwing';
+import { TRAFFIC, TrafficSimulation, type Accident, type TrafficEvent } from './traffic';
 import {
   computeReachableTiles,
   hasLineOfSight,
@@ -111,8 +111,14 @@ export class WorldPlayer implements Body {
  * One input frame of player movement: the same function runs on the server (authority) and in
  * the browser (prediction), so both arrive at bit-identical positions.
  */
-export function stepPlayer(position: Vec2, keys: number, dtMs: number, grid: CollisionGrid): Vec2 {
-  const direction = inputToDirection(decodeKeys(keys));
+export function stepPlayer(
+  position: Vec2,
+  keys: number,
+  dtMs: number,
+  grid: CollisionGrid,
+  dir?: number,
+): Vec2 {
+  const direction = frameDirection(keys, dir);
   if (dtMs <= 0 || (direction.x === 0 && direction.y === 0)) return position;
   return moveWithCollision(position, direction, PLAYER.SPEED, dtMs / 1000, PLAYER.HITBOX, grid);
 }
@@ -158,6 +164,8 @@ export class WorldSimulation {
   private projectiles: Projectile[] = [];
   private nextProjectileId = 1;
   private events: ThrowEvent[] = [];
+  /** Cars and scooters on the roads. */
+  readonly traffic: TrafficSimulation;
 
   constructor(
     readonly content: WorldContent,
@@ -217,6 +225,7 @@ export class WorldSimulation {
     this.env = environment;
     this.setDecor(environment.christmas);
     this.npcs.setPresence((spawn) => isNpcPresent(spawn.id, spawn.role, environment));
+    this.traffic = new TrafficSimulation(roads, seed, map.spawn);
   }
 
   get environment(): Environment {
@@ -281,13 +290,13 @@ export class WorldSimulation {
         continue;
       }
       if (p.reaction !== null) p.reaction = null;
-      const direction = inputToDirection(decodeKeys(frame.keys));
+      const direction = frameDirection(frame.keys, frame.dir);
       p.moving = direction.x !== 0 || direction.y !== 0;
       p.facing = facingFromVector(direction, p.facing);
       const dt = Math.min(frame.dt, p.budgetMs);
       if (dt <= 0 || !p.moving) continue;
       p.budgetMs -= dt;
-      p.position = stepPlayer(p.position, frame.keys, dt, this.grid);
+      p.position = stepPlayer(p.position, frame.keys, dt, this.grid, frame.dir);
     }
   }
 
@@ -430,6 +439,36 @@ export class WorldSimulation {
     const positions: Vec2[] = [];
     for (const p of this.players.values()) positions.push(p.position);
     this.npcs.update(deltaSeconds, positions);
+    const accidents = this.traffic.step(
+      deltaSeconds,
+      this.clockMs,
+      this.players.values(),
+      this.npcs.agents,
+    );
+    for (const accident of accidents) this.runOver(accident);
+  }
+
+  /** Honks and accidents since the last call (everyone in the area should see them). */
+  drainTrafficEvents(): TrafficEvent[] {
+    return this.traffic.drainEvents();
+  }
+
+  /** A vehicle ran into a player: knocked aside and down for a few seconds. */
+  private runOver(accident: Accident): void {
+    const p = this.players.get(accident.player);
+    if (!p) return;
+    p.position = moveWithCollision(
+      p.position,
+      accident.push,
+      accident.pushPx / MAX_DELTA_SECONDS,
+      MAX_DELTA_SECONDS,
+      p.hitbox,
+      this.grid,
+    );
+    p.stunnedUntil = this.clockMs + TRAFFIC.STUN_MS[accident.reaction];
+    p.reaction = accident.reaction;
+    p.moving = false;
+    this.endTalk(p.id);
   }
 
   /** Time of day and festivals: lighting is the clients' business, who is out is ours. */

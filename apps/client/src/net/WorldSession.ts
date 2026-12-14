@@ -14,7 +14,9 @@ import type {
   SignalKind,
   SignalMessage,
   ThrowEvent,
+  TrafficEvent,
   Vec2,
+  VehicleProfile,
   VoiceConfig,
 } from '@lifesim/shared';
 
@@ -44,6 +46,13 @@ export interface OtherPlayer {
   readonly reaction: Reaction | null;
 }
 
+/** A car or scooter right now (raw: the renderer smooths it). */
+export interface VehicleLive {
+  readonly position: Vec2;
+  /** Unit vector the way it drives. */
+  readonly heading: Vec2;
+}
+
 /** The authority's view of the local player: where it put them after which input frame. */
 export interface AuthoritativeSelf {
   readonly x: number;
@@ -67,6 +76,8 @@ export interface SessionListener {
   readonly signal: (message: SignalMessage) => void;
   /** An apple was thrown, hit someone, or landed (everyone sees these). */
   readonly apple: (event: ThrowEvent) => void;
+  /** A vehicle honked or ran into a player (everyone sees these). */
+  readonly traffic: (event: TrafficEvent) => void;
   /** The connection dropped and is being re-established, or is back (online only). */
   readonly connection: (state: 'online' | 'reconnecting') => void;
   /** The connection to the server was lost for good (never called offline). */
@@ -85,6 +96,8 @@ export interface WorldSession {
   readonly christmas: ChristmasDecorPlan;
   /** The street festival (always on): stalls and flags. */
   readonly festival: FestivalDecorPlan;
+  /** Cars and scooters on the roads (fixed details). */
+  readonly vehicles: readonly VehicleProfile[];
   /** Your id in the shared world (null offline, where there is nobody else). */
   readonly selfId: string | null;
   /** How to reach other players for voice (null offline). */
@@ -92,6 +105,7 @@ export interface WorldSession {
   /** Begins delivering events, starting with the current environment. */
   start(listener: SessionListener): void;
   npc(id: number): NpcLive | undefined;
+  vehicle(id: number): VehicleLive | undefined;
   others(): Iterable<OtherPlayer>;
   self(): AuthoritativeSelf | undefined;
   isDoorOpen(id: number): boolean;

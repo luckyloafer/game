@@ -1,5 +1,10 @@
 import { schema, t, type SchemaType } from '@colyseus/schema';
-import type { AreaStateView, NpcStateView, PlayerStateView } from '@lifesim/shared';
+import type {
+  AreaStateView,
+  NpcStateView,
+  PlayerStateView,
+  VehicleStateView,
+} from '@lifesim/shared';
 
 /**
  * Synchronised room state. Players use float64 positions so client-side prediction replays
@@ -37,10 +42,22 @@ export const NpcState = schema(
 );
 export type NpcState = SchemaType<typeof NpcState>;
 
+/** A car or scooter: whole pixels and a heading byte (only these change as it drives). */
+export const VehicleState = schema(
+  {
+    x: t.int16().default(0),
+    y: t.int16().default(0),
+    heading: t.uint8().default(0),
+  },
+  'VehicleState',
+);
+export type VehicleState = SchemaType<typeof VehicleState>;
+
 export const AreaState = schema(
   {
     players: t.map(PlayerState),
     npcs: t.map(NpcState),
+    vehicles: t.map(VehicleState),
     doors: t.map('boolean'),
     collected: t.map('boolean'),
     timeOfDay: t.string().default('day'),
@@ -56,5 +73,6 @@ type Satisfies<T, _U extends T> = true;
 export type StateContract = [
   Satisfies<PlayerStateView, PlayerState>,
   Satisfies<NpcStateView, NpcState>,
+  Satisfies<VehicleStateView, VehicleState>,
   Satisfies<AreaStateView, AreaState>,
 ];

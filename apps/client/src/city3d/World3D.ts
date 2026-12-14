@@ -19,10 +19,15 @@ import type { FrameInput, StaticProp, StaticStall, WorldRenderer } from './World
 
 const T = TILE_SIZE;
 /** Camera distance (world px) at zoom 1; zooming in brings it closer. */
-const BASE_DISTANCE = 620;
-const MIN_PITCH = 0.32;
+const BASE_DISTANCE = 380;
+const MIN_PITCH = 0.2;
 const MAX_PITCH = 1.38;
-const DEFAULT_PITCH = 0.92;
+/** Third-person: low behind the player's back. */
+const DEFAULT_PITCH = 0.5;
+/** How quickly the following camera swings round behind the player (per second). */
+const FOLLOW_RATE = 2.6;
+/** Only walking at least this much forwards (cos of the angle off straight ahead) turns it. */
+const FOLLOW_MIN_ALONG = 0.3;
 
 /** Whether players want the 3D world (B toggles it; kept while the page is open). */
 let preferred = true;
@@ -156,6 +161,7 @@ export class World3D {
   yaw = 0;
   pitch = DEFAULT_PITCH;
   private zoom = 1;
+  private following = true;
 
   private constructor(
     private readonly input: World3DInput,
@@ -201,15 +207,43 @@ export class World3D {
     this.zoom = zoom;
   }
 
-  /** Turns (radians) and tilts the camera. */
+  /** Turns (radians) and tilts the camera by hand: it stops following the player. */
   orbit(dYaw: number, dPitch: number): void {
+    this.following = false;
     this.yaw = (this.yaw + dYaw) % (Math.PI * 2);
     this.pitch = Math.min(MAX_PITCH, Math.max(MIN_PITCH, this.pitch + dPitch));
   }
 
-  resetCamera(): void {
-    this.yaw = 0;
+  /** The default camera: low behind the player (facing `heading`), following them again. */
+  resetCamera(heading?: Vec2): void {
+    this.following = true;
     this.pitch = DEFAULT_PITCH;
+    if (heading) this.yaw = Math.atan2(heading.x, heading.y) + Math.PI;
+  }
+
+  /** True while the camera swings round behind the player by itself (not turned by hand). */
+  get isFollowing(): boolean {
+    return this.following;
+  }
+
+  /**
+   * Following camera: walking forwards (away from the camera) swings it round behind the
+   * player, more the straighter they go; stepping sideways or backwards leaves it alone, so
+   * turning left or right really turns instead of the camera undoing it.
+   */
+  follow(direction: Vec2 | null, dt: number): void {
+    if (!this.following || !direction || !this.enabled) return;
+    const forward = { x: -Math.sin(this.yaw), y: -Math.cos(this.yaw) };
+    const along = direction.x * forward.x + direction.y * forward.y;
+    if (along <= FOLLOW_MIN_ALONG) return;
+    const target = Math.atan2(direction.x, direction.y) + Math.PI;
+    const delta = Math.atan2(Math.sin(target - this.yaw), Math.cos(target - this.yaw));
+    this.yaw += delta * Math.min(1, dt * FOLLOW_RATE * along);
+  }
+
+  /** The ground point (world px) under a screen point (CSS px), or null (e.g. the sky). */
+  groundAt(screenX: number, screenY: number): Vec2 | null {
+    return this.enabled ? this.renderer.groundAt(screenX, screenY) : null;
   }
 
   setEnabled(enabled: boolean): void {

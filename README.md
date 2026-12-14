@@ -38,30 +38,41 @@ HUD says _Offline_). Maps made in the map editor are always played offline. A dr
 connection reconnects automatically within 20 s.
 
 The screen stays clear while you play: only the **minimap** (top-right), a **⚙ Settings** button
-under it and, on touch screens, the joystick are always shown. Everything else — your name,
+and a small **⟲ Camera** button under it and, on touch screens, the move and throw sticks are
+always shown. Everything else — your name,
 status and items, zoom, 2D/3D view, the full-screen map, the player list, time of day,
 Christmas, voice, chat, leaving the area and the keyboard shortcuts — is in the Settings panel
 (click outside it, × or Esc to close). Prompts, dialogs, messages and chat appear only when
 needed.
 
+**Camera.** In 3D the camera is a third-person view: low behind your character. Walking forwards
+swings it round behind you (pushing forward-left or forward-right steers gently round a
+corner); stepping sideways or backwards doesn't move it, so you can turn and walk any way you
+like. You walk in any direction, not just 8: the stick's exact angle (or the keys, turned by the
+camera's angle) is used. Drag the world (or press Z / C) to
+look around yourself — the camera then stays where you put it and stops following; the
+**⟲ Camera** button (yellow while you're looking around) or `0` puts it back behind you.
+
 Controls:
 
-| Key / input                     | Action                                                           |
-| ------------------------------- | ---------------------------------------------------------------- |
-| WASD / arrow keys               | Move (relative to the camera in 3D)                              |
-| E / Space (or click the prompt) | Interact (talk to people, read signs, open doors, pick up items) |
-| F (hold, release)               | Throw an apple — hold longer for a harder throw                  |
-| Drag with the mouse / finger    | Turn the camera around you and tilt it (3D)                      |
-| Z / C                           | Turn the camera left / right (3D)                                |
-| Enter or `/`                    | Chat with players near you (Enter sends, Esc cancels)            |
-| V (or **Voice** in Settings)    | Voice chat on/off: talk to players near you with your microphone |
-| Mouse wheel, `+` / `−`          | Zoom in / out (25 %–400 %); `0` resets (also in Settings)        |
-| Click the minimap               | Teleport to that spot                                            |
-| T (or **Map** in Settings)      | Full-screen map (see below); T/Esc close                         |
-| P (or **Players** in Settings)  | Who has joined the area — click a name to find them on the map   |
-| B                               | 3D world on/off (Kenney 3D models, or the classic 2D tile view)  |
-| M                               | Back to the area picker (or the map editor / My maps)            |
-| Esc                             | Close dialogs / the map / Settings                               |
+| Key / input                     | Action                                                             |
+| ------------------------------- | ------------------------------------------------------------------ |
+| WASD / arrow keys               | Move (forward is away from the camera)                             |
+| E / Space (or click the prompt) | Interact (talk to people, read signs, open doors, pick up items)   |
+| F (hold) + mouse                | Aim an apple at the mouse (arrow), release F to throw              |
+| Right-click or Esc while aiming | Cancel the throw                                                   |
+| Drag with the mouse / finger    | Look around (3D): turn and tilt the camera; it stops following you |
+| Z / C                           | Turn the camera left / right (3D)                                  |
+| `0` or **⟲ Camera**             | Camera back behind you (following again); `0` also resets zoom     |
+| Enter or `/`                    | Chat with players near you (Enter sends, Esc cancels)              |
+| V (or **Voice** in Settings)    | Voice chat on/off: talk to players near you with your microphone   |
+| Mouse wheel, `+` / `−`          | Zoom in / out (25 %–400 %) (also in Settings)                      |
+| Click the minimap               | Teleport to that spot                                              |
+| T (or **Map** in Settings)      | Full-screen map (see below); T/Esc close                           |
+| P (or **Players** in Settings)  | Who has joined the area — click a name to find them on the map     |
+| B                               | 3D world on/off (Kenney 3D models, or the classic 2D tile view)    |
+| M                               | Back to the area picker (or the map editor / My maps)              |
+| Esc                             | Cancel a throw / close dialogs, the map, Settings                  |
 
 Teleports snap to the nearest tile you could walk to from the spawn (never into water, walls,
 closed doors or sealed buildings).
@@ -77,16 +88,19 @@ person is; the minimap shows other players as blue dots. On the full-screen map 
   drag it. **Find me** follows you;
 - click anywhere else to teleport there.
 
-**Phones and tablets:** a virtual joystick (bottom-left) moves you in 8 directions (it appears
-automatically on touch screens, or on the first touch). There are no other buttons on screen:
+**Phones and tablets:** two sticks appear automatically on touch screens (or on the first touch):
 
+- the **move stick** (bottom-left) walks in any direction;
+- the **throw stick** (bottom-right, with the apple) aims: drag it the way you want to throw — an
+  arrow on the ground shows where the apple will land, further out for a harder throw, and your
+  character turns that way — and let go to throw. Slide it back to the middle ("Release to
+  cancel") and let go to **cancel**;
 - **tap the prompt** ("Tap · Talk to Ravi…") to use, talk or open; tap a dialog to close it;
-- **press and hold anywhere on the world** to charge an apple throw, and let go to throw;
-- **drag** across the world to turn the camera (a drag never throws);
+- **drag** across the world to look around (the **⟲ Camera** button puts the camera back);
 - chat, 2D/3D, the map, zoom and leaving the area are in **⚙ Settings**.
 
-**Throwing apples.** Apples are unlimited (with a short cooldown) and fly towards whoever is in
-front of you (auto-aim within ~12 tiles), arcing over the crowd. The server decides who gets hit
+**Throwing apples.** Apples are unlimited (with a short cooldown) and fly exactly where you aim
+(any direction), arcing over the crowd. The server decides who gets hit
 and how hard: a soft throw makes people **flinch**, a harder one makes them **stumble** back, and
 a full-power throw knocks them **over** — they lie on the ground for a moment, get up and tell
 you what they think of it. Players react the same way (and can't move while stunned). Missed
@@ -134,6 +148,21 @@ evening the stall bulbs glow and **fireworks** go off over the crowd. Like Chris
 festival is planned deterministically from the map (`packages/shared/src/festival/festival.ts`),
 so every player sees the same stalls. To keep the crowd readable, a stall's name and what people
 say or do (speech and activity bubbles) only appear when you are within one tile of them.
+
+## Traffic
+
+Cars (sedans, hatchbacks, SUVs, taxis, vans, delivery vans) and scooters with riders drive the
+asphalt roads — up to 150 of them in DLF, busiest around the start — keeping to the **left**,
+turning at junctions (going straight more often than turning), queuing behind each other and
+stopping for people crossing (and honking: **Beep beep!**). Everyone in the area sees the same
+traffic: it is simulated on the game server (in the browser offline) and synced to all players.
+
+**Watch out:** a vehicle at speed can't stop for a player who steps in front of it. A car
+knocks you **down** (you lie in the road for about 3 s); a slow scooter makes you **stumble**.
+You're pushed out of its way, your screen shakes, and the driver stops and honks before driving
+on. You can't walk until you're back on your feet, and you're safe from another hit for a few
+seconds. Vehicles that are already slow (moving off, queuing) wait and honk at you instead.
+Players nearby are told when someone gets hit.
 
 ## Map editor
 
@@ -341,8 +370,8 @@ models on it — suburban homes, commercial blocks and towers, industrial sheds 
 fill the footprint, with real height, sun shadows and lit windows at night. The ground (grass,
 paving, water) is drawn from the map's tiles, roads are 3D strips, and trees, street lamps,
 benches, cars, autos, stalls, bunting and items are 3D models. Players and people are animated
-Kenney Mini Characters (walk, idle, throw, flinch, fall). The camera orbits around you: drag or
-press Z / C to turn it, zoom with the wheel. The building you walk into (or one that hides you)
+Kenney Mini Characters (walk, idle, throw, flinch, fall). The camera follows behind you (third
+person); drag or press Z / C to look around, zoom with the wheel. The building you walk into (or one that hides you)
 turns see-through, so interiors work as before. Maps without the layer (e.g. editor maps) get
 footprints derived from their roofs. three.js is only downloaded when an area opens in 3D, and
 the game falls back to 2D when WebGL isn't available.
@@ -434,7 +463,7 @@ domain — credit appreciated, not required):
 | [City Kit (Roads)](https://kenney.nl/assets/city-kit-roads)             | 3D street lamps                                                                        |
 | [Mini Characters](https://kenney.nl/assets/mini-characters)             | animated 3D players and people                                                         |
 | [Nature Kit](https://kenney.nl/assets/nature-kit)                       | 3D trees, plants and rocks                                                             |
-| [Car Kit](https://kenney.nl/assets/car-kit)                             | 3D cars, taxis and vans                                                                |
+| [Car Kit](https://kenney.nl/assets/car-kit)                             | 3D cars, taxis and vans (parked and in traffic)                                        |
 | [Holiday Kit](https://kenney.nl/assets/holiday-kit)                     | 3D Christmas tree, gifts and lights                                                    |
 | [Food Kit](https://kenney.nl/assets/food-kit)                           | 3D apples and stall food                                                               |
 

@@ -21,8 +21,11 @@ export class InputPredictor {
   private lastKeys = 0;
   private lastAck: Ack | undefined;
 
-  /** Frames for this rendered frame (empty while idle; one stop frame when movement ends). */
-  frames(input: MoveInput, deltaMs: number): InputFrame[] {
+  /**
+   * Frames for this rendered frame (empty while idle; one stop frame when movement ends).
+   * `dir` is the analog walking direction (any angle); without it the keys decide (8 ways).
+   */
+  frames(input: MoveInput, deltaMs: number, dir?: number): InputFrame[] {
     const keys = encodeKeys(input);
     if (keys === 0) {
       this.carryMs = 0;
@@ -37,7 +40,10 @@ export class InputPredictor {
     const out: InputFrame[] = [];
     while (left > 0) {
       const dt = Math.min(left, NET.MAX_INPUT_DT_MS);
-      out.push({ seq: ++this.seq, keys, dt });
+      // Only send `dir` when there is one: the wire format has no "undefined".
+      out.push(
+        dir === undefined ? { seq: ++this.seq, keys, dt } : { seq: ++this.seq, keys, dt, dir },
+      );
       left -= dt;
     }
     return this.push(out);

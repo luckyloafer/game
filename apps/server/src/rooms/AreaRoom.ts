@@ -15,6 +15,7 @@ import {
   type SignalMessage,
   endTalkSchema,
   environmentAt,
+  headingToByte,
   inputBatchSchema,
   interactSchema,
   joinOptionsSchema,
@@ -38,7 +39,7 @@ import type { ServerConfig } from '../config';
 import type { ContentStore } from '../content/ContentStore';
 import { errorFields, type Logger } from '../logger';
 import { isOriginAllowed, RateLimiter, type ConnectionLimiter } from '../security/network';
-import { AreaState, NpcState, PlayerState } from './AreaState';
+import { AreaState, NpcState, PlayerState, VehicleState } from './AreaState';
 
 export interface AreaRoomDeps {
   readonly config: ServerConfig;
@@ -148,9 +149,11 @@ export class AreaRoom extends Room<{ state: AreaState }> {
         state.doors.set(String(it.id), this.sim.interactions.isDoorOpen(it.id));
     }
     for (const agent of this.sim.npcs.agents) state.npcs.set(String(agent.id), new NpcState());
+    for (const v of this.sim.traffic.profiles) state.vehicles.set(String(v.id), new VehicleState());
     this.state = state;
     this.syncClock(now);
     this.syncPeople();
+    this.syncVehicles();
 
     const { tree, blocked, gifts, cakeStall, lanterns, lights, smallTrees } = this.sim.christmas;
     this.welcome = {
@@ -158,6 +161,7 @@ export class AreaRoom extends Room<{ state: AreaState }> {
       npcs: this.sim.npcProfiles(),
       christmas: { tree, blocked, gifts, cakeStall, lanterns, lights, smallTrees },
       festival: { stalls: this.sim.festival.stalls, bunting: this.sim.festival.bunting },
+      vehicles: this.sim.traffic.profiles,
       voice: this.deps.config.voice,
     };
 
@@ -165,6 +169,7 @@ export class AreaRoom extends Room<{ state: AreaState }> {
       this.sim.tick(deltaMs / 1000);
       this.syncPlayers();
       this.syncPeople();
+      this.syncVehicles();
       this.broadcastApples();
     }, NET.TICK_MS);
     this.clock.setInterval(() => {
@@ -352,9 +357,27 @@ export class AreaRoom extends Room<{ state: AreaState }> {
     }
   }
 
-  /** Apples in flight, hits and misses: everyone in the area sees them. */
+  /** Apples in flight, hits and misses, honks and accidents: everyone in the area sees them. */
   private broadcastApples(): void {
     for (const event of this.sim.drainEvents()) this.broadcast(SERVER_MESSAGES.APPLE, event);
+    for (const event of this.sim.drainTrafficEvents()) {
+      this.broadcast(SERVER_MESSAGES.TRAFFIC, event);
+    }
+  }
+
+  /** Vehicle positions (only what changed is written, and so sent). */
+  private syncVehicles(): void {
+    const views = this.state.vehicles;
+    for (const v of this.sim.traffic.states()) {
+      const view = views.get(String(v.id));
+      if (!view) continue;
+      const x = Math.round(v.x);
+      const y = Math.round(v.y);
+      const heading = headingToByte(v.hx, v.hy);
+      if (view.x !== x) view.x = x;
+      if (view.y !== y) view.y = y;
+      if (view.heading !== heading) view.heading = heading;
+    }
   }
 
   /** Hyderabad time drives day and night (and who is out), plus Christmas in December. */

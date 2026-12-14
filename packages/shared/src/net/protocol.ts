@@ -3,11 +3,20 @@ import { LIMITS } from '../constants/game';
 import type { LightRun } from '../festival/christmas';
 import { STALL_KINDS, type Bunting, type FestivalStall } from '../festival/festival';
 import { ITEM_IDS, type ItemId } from '../items/items';
-import type { MoveInput } from '../movement/movement';
+import { ZERO, type Vec2 } from '../math/vector';
+import { inputToDirection, type MoveInput } from '../movement/movement';
 import { NPC_LOOK_COUNT } from '../npc/looks';
 import { NPC_LIMITS } from '../npc/npcSpawn';
 import { isNpcRole, type NpcRole } from '../npc/roles';
 import { REACTIONS, type ThrowEvent } from '../sim/throwing';
+import {
+  BIKE_VARIANTS,
+  CAR_VARIANTS,
+  TRAFFIC,
+  VEHICLE_KINDS,
+  type TrafficEvent,
+  type VehicleProfile,
+} from '../sim/traffic';
 import { AREA_ID_PATTERN } from '../world/areas';
 import { CHAT, isAudioOnlySdp, VOICE } from './chat';
 import { isPlaceCategory, type PlaceCategory, type PlaceInfo } from '../world/places';
@@ -120,6 +129,33 @@ export function decodeKeys(keys: number): MoveInput {
   };
 }
 
+/** Analog walking directions: 256 steps round the circle (y down, 0 = right). */
+export const DIRECTION_STEPS = 256;
+/**
+ * Unit vectors for each step, rounded so the browser (prediction) and the server (authority)
+ * use bit-identical numbers whatever their Math.sin/cos return in the last digits.
+ */
+const DIRECTION_TABLE: readonly Vec2[] = Array.from({ length: DIRECTION_STEPS }, (_, i) => {
+  const a = (i / DIRECTION_STEPS) * Math.PI * 2;
+  return { x: Math.round(Math.cos(a) * 1e6) / 1e6, y: Math.round(Math.sin(a) * 1e6) / 1e6 };
+});
+
+/** The analog direction step closest to a (non-zero) vector. */
+export function encodeDirection(v: Vec2): number {
+  const step = Math.round((Math.atan2(v.y, v.x) / (Math.PI * 2)) * DIRECTION_STEPS);
+  return ((step % DIRECTION_STEPS) + DIRECTION_STEPS) % DIRECTION_STEPS;
+}
+
+/**
+ * Which way an input frame walks: its analog direction when it has one (any angle), else the
+ * pressed keys (8 directions). Keys of 0 always mean standing still.
+ */
+export function frameDirection(keys: number, dir: number | undefined): Vec2 {
+  if (keys === 0) return ZERO;
+  if (dir !== undefined) return DIRECTION_TABLE[dir] ?? ZERO;
+  return inputToDirection(decodeKeys(keys));
+}
+
 const MAX_INT32 = 2 ** 31 - 1;
 const objectIdSchema = z.number().int().positive().max(MAX_INT32);
 
@@ -127,6 +163,13 @@ export const inputFrameSchema = z.strictObject({
   /** Increments by one per frame; the server echoes the last one it applied. */
   seq: z.number().int().min(0).max(MAX_INT32),
   keys: z.number().int().min(0).max(15),
+  /** Analog walking direction (see `encodeDirection`); without it the keys decide. */
+  dir: z
+    .number()
+    .int()
+    .min(0)
+    .max(DIRECTION_STEPS - 1)
+    .optional(),
   /** Frame length in ms. */
   dt: z.number().int().min(1).max(NET.MAX_INPUT_DT_MS),
 });
@@ -187,6 +230,8 @@ export const SERVER_MESSAGES = {
   SIGNAL: 'signal',
   /** Apple events (thrown / hit / landed) for everyone in the area. */
   APPLE: 'apple',
+  /** Traffic events (honks, accidents) for everyone in the area. */
+  TRAFFIC: 'traffic',
 } as const;
 
 /** How browsers reach each other for voice (STUN finds addresses; TURN relays audio). */
@@ -246,6 +291,8 @@ export interface WelcomeMessage {
   readonly npcs: readonly NpcProfile[];
   readonly christmas: ChristmasDecorPlan;
   readonly festival: FestivalDecorPlan;
+  /** The cars and scooters on the roads (positions come with the state). */
+  readonly vehicles: readonly VehicleProfile[];
   readonly voice: VoiceConfig;
 }
 
@@ -331,6 +378,19 @@ export const welcomeMessageSchema = z.strictObject({
       )
       .max(2000),
   }),
+  vehicles: z
+    .array(
+      z.strictObject({
+        id: objectIdSchema,
+        kind: z.enum(VEHICLE_KINDS),
+        variant: z
+          .number()
+          .int()
+          .min(0)
+          .max(Math.max(CAR_VARIANTS, BIKE_VARIANTS) - 1),
+      }),
+    )
+    .max(TRAFFIC.MAX_VEHICLES),
   voice: z.strictObject({
     iceServers: z
       .array(
@@ -412,6 +472,19 @@ export const appleMessageSchema: z.ZodType<ThrowEvent> = z.discriminatedUnion('t
   z.strictObject({ type: z.literal('landed'), id: objectIdSchema, x: coordSchema, y: coordSchema }),
 ]);
 
+/** Traffic events; validated before anything is shown. */
+export const trafficMessageSchema: z.ZodType<TrafficEvent> = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('accident'),
+    vehicle: objectIdSchema,
+    player: z.string().max(64),
+    reaction: z.enum(REACTIONS),
+    x: coordSchema,
+    y: coordSchema,
+  }),
+  z.strictObject({ type: z.literal('honk'), vehicle: objectIdSchema }),
+]);
+
 export const inventoryMessageSchema = z.strictObject({
   items: z.partialRecord(
     z.enum(ITEM_IDS),
@@ -464,9 +537,25 @@ export interface ReadonlyMapLike<V> {
   readonly size: number;
 }
 
+/** A vehicle on the road: whole pixels and a heading in 1/256 turns (0 = +x, y down). */
+export interface VehicleStateView {
+  readonly x: number;
+  readonly y: number;
+  readonly heading: number;
+}
+
+/** Heading (unit vector) ↔ the byte sent in the state. */
+export const headingToByte = (hx: number, hy: number): number =>
+  (Math.round((Math.atan2(hy, hx) / (Math.PI * 2)) * 256) + 256) % 256;
+export const byteToHeading = (b: number): Vec2 => {
+  const a = (b / 256) * Math.PI * 2;
+  return { x: Math.cos(a), y: Math.sin(a) };
+};
+
 export interface AreaStateView {
   readonly players: ReadonlyMapLike<PlayerStateView>;
   readonly npcs: ReadonlyMapLike<NpcStateView>;
+  readonly vehicles: ReadonlyMapLike<VehicleStateView>;
   /** Door id → open. */
   readonly doors: ReadonlyMapLike<boolean>;
   /** Ids of items already picked up (value is always true). */

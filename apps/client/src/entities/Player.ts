@@ -1,8 +1,7 @@
 import type Phaser from 'phaser';
 import {
-  decodeKeys,
   facingFromVector,
-  inputToDirection,
+  frameDirection,
   PLAYER,
   stepPlayer,
   type Body,
@@ -52,10 +51,10 @@ export class Player implements Body {
   applyFrames(frames: readonly InputFrame[], grid: CollisionGrid): void {
     if (frames.length === 0) return;
     for (const frame of frames) {
-      const direction = inputToDirection(decodeKeys(frame.keys));
+      const direction = frameDirection(frame.keys, frame.dir);
       this.dir = facingFromVector(direction, this.dir);
       this.walking = direction.x !== 0 || direction.y !== 0;
-      this.feet = stepPlayer(this.feet, frame.keys, frame.dt, grid);
+      this.feet = stepPlayer(this.feet, frame.keys, frame.dt, grid, frame.dir);
     }
     this.syncView();
   }
@@ -70,6 +69,14 @@ export class Player implements Body {
   /** Stops walking (e.g. when a dialog opens). */
   idle(): void {
     this.walking = false;
+    this.syncView();
+  }
+
+  /** Turns towards a direction (e.g. where an apple is thrown). */
+  face(direction: Vec2): void {
+    const dir = facingFromVector(direction, this.dir);
+    if (dir === this.dir) return;
+    this.dir = dir;
     this.syncView();
   }
 

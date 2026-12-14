@@ -1,15 +1,7 @@
 import type { MoveInput } from '@lifesim/shared';
 
-/** On-screen controls (touch gestures and Settings buttons); each acts like its keyboard key. */
-export const TOUCH_ACTIONS = [
-  'interact',
-  'chat',
-  'buildings',
-  'exit',
-  'throw-start',
-  'throw-end',
-  'throw-cancel',
-] as const;
+/** On-screen controls (Settings buttons, the tappable prompt); each acts like its keyboard key. */
+export const TOUCH_ACTIONS = ['interact', 'chat', 'buildings', 'exit'] as const;
 export type TouchAction = (typeof TOUCH_ACTIONS)[number];
 
 /** Share of the joystick radius that does nothing (resting thumbs shouldn't walk). */

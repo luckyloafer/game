@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import {
   chargePower,
   createCollisionGrid,
+  encodeDirection,
   findInteractionTarget,
   formatClock,
   hasLineOfSight,
@@ -20,10 +21,13 @@ import {
   setDoorOpen,
   stepPlayer,
   THROW,
+  throwRange,
+  TRAFFIC,
   TILE_SIZE,
   TIME_OF_DAY_LABELS,
   tileCentre,
   tileOf,
+  unit,
   type AreaDefinition,
   type CollisionGrid,
   type Direction,
@@ -36,6 +40,7 @@ import {
   type Reaction,
   type RoadPath,
   type ThrowEvent,
+  type TrafficEvent,
   type Vec2,
   type WorldContent,
   type WorldMapData,
@@ -48,6 +53,7 @@ import {
   TILED_TILESET_NAME,
 } from '../config/assets';
 import { World3D } from '../city3d/World3D';
+import type { AimView } from '../city3d/WorldRenderer';
 import { Depth, entityDepth, SceneKeys } from '../config/constants';
 import { GAME_SERVER_URL } from '../config/server';
 import type { ConnectionStatus, GameServices, PlayerMarker } from '../core/services';
@@ -65,6 +71,7 @@ import { ensureMinimapTexture } from '../systems/minimapTexture';
 import { NpcViews } from '../systems/NpcViews';
 import { PlaceMarkers } from '../systems/PlaceMarkers';
 import { NAME_OFFSET, RemotePlayerViews } from '../systems/RemotePlayerViews';
+import { VehicleViews2D } from '../systems/VehicleViews2D';
 import { ChatBubbles } from '../systems/ChatBubbles';
 import { VoiceChat } from '../net/VoiceChat';
 import { drawRoads } from '../systems/RoadRenderer';
@@ -81,8 +88,6 @@ const FACING_VECTORS: Readonly<Record<Direction, Vec2>> = {
   left: { x: -1, y: 0 },
   right: { x: 1, y: 0 },
 };
-/** Throws lock onto the nearest person within this cone (cos of the half angle) and range. */
-const THROW_AIM = { RANGE_PX: 380, MIN_COS: Math.cos((35 * Math.PI) / 180) } as const;
 const HIT_ME_TEXT: Readonly<Record<Reaction, string>> = {
   flinch: 'Splat! An apple hit you.',
   stumble: 'Ouch! You stumble back.',
@@ -106,6 +111,8 @@ const SELF = '@self'; // '@' never appears in session ids
 const VOICE_UPDATE_MS = 250;
 /** How often the HUD's player list and map markers are refreshed. */
 const PLAYERS_UPDATE_MS = 250;
+/** You hear about other players' accidents this close (px). */
+const NEAR_ACCIDENT_PX = 700;
 
 /** A map made in the editor: played from the library, or play-tested straight from the editor. */
 export interface CustomWorldData {
@@ -183,6 +190,7 @@ export class WorldScene extends Phaser.Scene {
   private views: InteractableViews | undefined;
   private npcViews: NpcViews | undefined;
   private remoteViews: RemotePlayerViews | undefined;
+  private vehicles2d: VehicleViews2D | undefined;
   /** The world is attached and running. */
   private ready = false;
   /** The connection was lost; any key returns to the area list. */
@@ -202,8 +210,19 @@ export class WorldScene extends Phaser.Scene {
   private roofFader: RoofFader | undefined;
   /** The 3D world (null until loaded, or when 3D isn't available). */
   private world: World3D | null = null;
-  /** Direction the player last walked (world), for aiming throws. */
+  /** Direction the player last walked (world), for the follow camera. */
   private aim: Vec2 | null = null;
+  /** The throw stick (touch): undefined when not held; null while back in the middle. */
+  private stickAim: { x: number; y: number; power: number } | null | undefined = undefined;
+  /** Direction of the throw being aimed with F (towards the mouse), kept for the release. */
+  private keyAim: Vec2 | null = null;
+  /** The throw being aimed this frame (world direction + power), drawn as an arrow. */
+  private currentAim: AimView | null = null;
+  private canThrow = false;
+  /** The player keeps facing where they threw for a moment. */
+  private throwHeading: { heading: number; until: number } | null = null;
+  private aimGraphics: Phaser.GameObjects.Graphics | undefined;
+  private cameraModeKey = '';
   /** Hit by an apple: no walking until then (scene time, ms). */
   private stunnedUntil = 0;
   /** Apples this player threw that are still in flight. */
@@ -274,6 +293,7 @@ export class WorldScene extends Phaser.Scene {
     this.decor = undefined;
     this.npcViews = undefined;
     this.remoteViews = undefined;
+    this.vehicles2d = undefined;
     this.env = null;
     this.clockMinute = null;
     this.items = {};
@@ -382,6 +402,12 @@ export class WorldScene extends Phaser.Scene {
       .setScale(1 / (ZOOM_LEVELS[this.zoomIndex] ?? 1))
       .setVisible(false);
     this.sincePlayersUpdate = PLAYERS_UPDATE_MS;
+    this.aimGraphics = this.add.graphics().setDepth(Depth.HIGHLIGHT);
+    this.stickAim = undefined;
+    this.keyAim = null;
+    this.currentAim = null;
+    this.throwHeading = null;
+    this.cameraModeKey = '';
     this.predictor = new InputPredictor();
     this.atmosphere = new Atmosphere(this, map, tileset);
     this.mode = 'explore';
@@ -516,22 +542,41 @@ export class WorldScene extends Phaser.Scene {
     // Knocked about by an apple: no walking or throwing until they're back on their feet.
     const stunned =
       this.time.now < this.stunnedUntil || (session.self()?.reaction ?? null) !== null;
+    this.canThrow = this.mode === 'explore' && !stunned;
     const held = controls.consumeThrow();
-    if (held !== null && this.mode === 'explore' && !stunned) {
-      this.throwApple(session, chargePower(held));
+    if (held !== null && this.canThrow) {
+      this.releaseThrow(
+        session,
+        this.keyAim ?? FACING_VECTORS[this.player.facing],
+        chargePower(held),
+      );
     }
+    if (!this.canThrow) {
+      controls.cancelCharge();
+      this.stickAim = undefined;
+    }
+    this.currentAim = this.canThrow ? this.readAim() : null;
+    if (this.currentAim && !this.player.isWalking) this.player.face(this.currentAim);
 
     // Predict the local player, then let the authority have the final word.
-    const input =
-      this.mode === 'explore' && !stunned ? this.relativeMove(controls.readMove()) : NO_KEYS;
-    const frames = this.predictor.frames(input, deltaMs);
+    const move: { keys: MoveInput; dir: number | undefined } =
+      this.mode === 'explore' && !stunned
+        ? this.relativeMove(controls.readMove(), controls.readStick())
+        : { keys: NO_KEYS, dir: undefined };
+    const input = move.keys;
+    const walking = input.up || input.down || input.left || input.right;
+    // The default camera swings round behind the player as they walk forwards.
+    this.world?.follow(walking ? this.aim : null, deltaMs / 1000);
+    this.publishCameraMode();
+    this.drawAim2d();
+    const frames = this.predictor.frames(input, deltaMs, move.dir);
     this.player.applyFrames(frames, this.grid);
     session.sendInputs(frames);
     session.update(deltaMs);
     const authority = session.self();
     if (authority) {
       const corrected = this.predictor.reconcile(authority, (from, f) =>
-        stepPlayer(from, f.keys, f.dt, this.grid),
+        stepPlayer(from, f.keys, f.dt, this.grid, f.dir),
       );
       if (corrected) this.player.correct(corrected);
     }
@@ -539,6 +584,13 @@ export class WorldScene extends Phaser.Scene {
     this.npcViews?.update(this.player.position);
     this.markers?.update(this.player.position);
     this.remoteViews?.update(session.others());
+    this.vehicles2d?.update(
+      deltaMs / 1000,
+      session.vehicles,
+      (id) => session.vehicle(id),
+      this.player.position,
+      !(this.world?.isEnabled ?? false),
+    );
     this.updateSelfTag();
     this.atmosphere?.update(this.player.position);
     this.updateChatAndVoice(session, deltaMs);
@@ -588,6 +640,7 @@ export class WorldScene extends Phaser.Scene {
     if (!world) return;
     this.world = world;
     world.setZoom(ZOOM_LEVELS[this.zoomIndex] ?? 1);
+    this.resetCamera();
     const session = this.session;
     if (session) world.renderers.setCelebrations(session.festival, session.christmas);
     this.apply3dMode();
@@ -627,6 +680,7 @@ export class WorldScene extends Phaser.Scene {
             reaction: session?.self()?.reaction ?? null,
             gender: this.services.profile.gender ?? 'male',
             name: this.services.profile.name,
+            heading: this.selfHeading(),
           }
         : null,
       others: session ? [...session.others()] : [],
@@ -637,7 +691,11 @@ export class WorldScene extends Phaser.Scene {
       target: this.currentNpc?.position ?? this.currentTarget?.position ?? null,
       chat: this.bubbles?.lines() ?? NO_LINES,
       env: this.env,
-      charge: this.controls?.chargeLevel() ?? null,
+      aim: this.currentAim,
+      vehicles: {
+        profiles: session?.vehicles ?? [],
+        live: (id) => session?.vehicle(id),
+      },
     });
   }
 
@@ -646,47 +704,160 @@ export class WorldScene extends Phaser.Scene {
   }
 
   /**
-   * Keys and the joystick are relative to the screen: in 3D, "up" walks away from the camera
-   * whichever way it faces (snapped to the 8 directions people walk in).
+   * Keys and the move stick are relative to the screen: in 3D, "up" walks away from the camera
+   * whichever way it faces. The walking direction is exact (any angle, sent as `dir`); the keys
+   * sent with it are the nearest of the 8 directions (they only say "moving", and which way
+   * for older code paths).
    */
-  private relativeMove(move: MoveInput): MoveInput {
-    const sx = (move.right ? 1 : 0) - (move.left ? 1 : 0);
-    const sy = (move.down ? 1 : 0) - (move.up ? 1 : 0);
-    if (sx === 0 && sy === 0) return move;
+  private relativeMove(
+    move: MoveInput,
+    stick: Vec2 | null,
+  ): { keys: MoveInput; dir: number | undefined } {
+    const kx = (move.right ? 1 : 0) - (move.left ? 1 : 0);
+    const ky = (move.down ? 1 : 0) - (move.up ? 1 : 0);
+    const sx = stick ? stick.x : kx;
+    const sy = stick ? stick.y : ky;
+    if (sx === 0 && sy === 0) return { keys: move, dir: undefined };
     const world = this.world?.toWorld(sx, sy) ?? { x: sx, y: sy };
-    const octant = Math.round(Math.atan2(world.y, world.x) / (Math.PI / 4));
+    const exact = unit(world.x, world.y);
+    if (!exact) return { keys: move, dir: undefined };
+    this.aim = exact;
+    const octant = Math.round(Math.atan2(exact.y, exact.x) / (Math.PI / 4));
     const dx = Math.round(Math.cos((octant * Math.PI) / 4));
     const dy = Math.round(Math.sin((octant * Math.PI) / 4));
-    const len = Math.hypot(dx, dy) || 1;
-    this.aim = { x: dx / len, y: dy / len };
-    return { up: dy < 0, down: dy > 0, left: dx < 0, right: dx > 0 };
+    return {
+      keys: { up: dy < 0, down: dy > 0, left: dx < 0, right: dx > 0 },
+      dir: encodeDirection(exact),
+    };
   }
 
-  /** Throws an apple the way you face, or at the person you're facing if one is close. */
-  private throwApple(session: WorldSession, power: number): void {
+  /** The throw being aimed: the throw stick (touch) or F held towards the mouse (desktop). */
+  private readAim(): AimView | null {
+    const stick = this.stickAim;
+    if (stick !== undefined) {
+      if (stick === null) return null;
+      const w = this.world?.toWorld(stick.x, stick.y) ?? { x: stick.x, y: stick.y };
+      const dir = unit(w.x, w.y);
+      return dir ? { x: dir.x, y: dir.y, power: stick.power } : null;
+    }
+    const charge = this.controls?.chargeLevel() ?? null;
+    if (charge === null) return null;
+    const dir = this.mouseAim() ?? this.keyAim ?? FACING_VECTORS[this.player.facing];
+    this.keyAim = dir;
+    return { x: dir.x, y: dir.y, power: charge };
+  }
+
+  /** Direction from the player to the ground under the mouse (null on touch or too close). */
+  private mouseAim(): Vec2 | null {
+    const pointer = this.input.activePointer;
+    if (pointer.wasTouch) return null;
+    const world = this.world;
+    const ground = world?.isEnabled
+      ? world.groundAt(pointer.x, pointer.y)
+      : this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    if (!ground) return null;
     const me = this.player.position;
-    const aim = this.aim ?? FACING_VECTORS[this.player.facing];
-    const people: Vec2[] = [...session.others()].map((p) => p.position);
-    for (const profile of session.people) {
-      const live = session.npc(profile.id);
-      if (live?.present) people.push(live.position);
-    }
-    let dir: Vec2 = aim;
-    let bestScore = Infinity;
-    for (const p of people) {
-      const dx = p.x - me.x;
-      const dy = p.y - me.y;
-      const d = Math.hypot(dx, dy);
-      if (d < 4 || d > THROW_AIM.RANGE_PX) continue;
-      const cos = (dx * aim.x + dy * aim.y) / d;
-      if (cos < THROW_AIM.MIN_COS) continue;
-      const score = d * (2 - cos);
-      if (score < bestScore) {
-        bestScore = score;
-        dir = { x: dx / d, y: dy / d };
-      }
-    }
+    const dx = ground.x - me.x;
+    const dy = ground.y - me.y;
+    return Math.hypot(dx, dy) < 6 ? null : unit(dx, dy);
+  }
+
+  /** Throws exactly where aimed; the player turns that way. */
+  private releaseThrow(session: WorldSession, dir: Vec2, power: number): void {
     session.throwApple(dir.x, dir.y, power);
+    this.player.face(dir);
+    this.throwHeading = { heading: Math.atan2(dir.x, dir.y), until: this.time.now + 600 };
+    this.keyAim = null;
+  }
+
+  private cancelThrow(): void {
+    this.stickAim = undefined;
+    this.keyAim = null;
+    this.services.bus.emit('toast', { text: 'Throw cancelled' });
+  }
+
+  /** Where the player's 3D character faces: the aim, or the throw just made. */
+  private selfHeading(): number | null {
+    const aim = this.currentAim;
+    if (aim) return Math.atan2(aim.x, aim.y);
+    const thrown = this.throwHeading;
+    return thrown && this.time.now < thrown.until ? thrown.heading : null;
+  }
+
+  /** The aiming arrow in the 2D view (the 3D view draws its own). */
+  private drawAim2d(): void {
+    const g = this.aimGraphics;
+    if (!g) return;
+    g.clear();
+    const aim = this.currentAim;
+    if (!aim || this.world?.isEnabled) return;
+    const me = this.player.position;
+    const length = throwRange(aim.power);
+    const color = aim.power < 0.45 ? 0xffd32a : aim.power < 0.8 ? 0xff8c1a : 0xff3b2f;
+    const zoom = ZOOM_LEVELS[this.zoomIndex] ?? 1;
+    const head = 14 / Math.sqrt(zoom);
+    const ex = me.x + aim.x * length;
+    const ey = me.y + aim.y * length;
+    const bx = ex - aim.x * head;
+    const by = ey - aim.y * head;
+    g.lineStyle(4 / Math.sqrt(zoom), color, 0.9).lineBetween(
+      me.x + aim.x * 10,
+      me.y + aim.y * 10,
+      bx,
+      by,
+    );
+    g.fillStyle(color, 0.95).fillTriangle(
+      ex,
+      ey,
+      bx - aim.y * head * 0.7,
+      by + aim.x * head * 0.7,
+      bx + aim.y * head * 0.7,
+      by - aim.x * head * 0.7,
+    );
+  }
+
+  /** Tells the HUD whether to show the camera button, and if the camera follows by itself. */
+  private publishCameraMode(): void {
+    const world = this.world;
+    const available = world?.isEnabled ?? false;
+    const following = world?.isFollowing ?? true;
+    const key = `${String(available)}|${String(following)}`;
+    if (key === this.cameraModeKey) return;
+    this.cameraModeKey = key;
+    this.services.bus.emit('camera-mode', { available, following });
+  }
+
+  /** Back to the default camera: behind the player, following them. */
+  private resetCamera(): void {
+    this.world?.resetCamera(this.aim ?? FACING_VECTORS[this.player.facing]);
+  }
+
+  /** Horns and accidents: drawn in 3D; a word for you when you (or someone near) are hit. */
+  private onTraffic(event: TrafficEvent): void {
+    const self = this.selfKey();
+    this.world?.renderers.onTraffic(event, self);
+    if (event.type !== 'accident') return;
+    const kind = this.session?.vehicles.find((v) => v.id === event.vehicle)?.kind ?? 'car';
+    const what = kind === 'bike' ? 'scooter' : 'car';
+    const { bus } = this.services;
+    if (event.player === self) {
+      this.stunnedUntil = this.time.now + TRAFFIC.STUN_MS[event.reaction];
+      this.player.idle();
+      this.controls?.cancelCharge();
+      this.stickAim = undefined;
+      bus.emit('toast', {
+        text:
+          event.reaction === 'fall'
+            ? `Crash! A ${what} knocked you down. Watch the traffic!`
+            : `Ouch! A ${what} bumped into you.`,
+      });
+      return;
+    }
+    const me = this.player.position;
+    if (Math.hypot(event.x - me.x, event.y - me.y) > NEAR_ACCIDENT_PX) return;
+    const name =
+      [...(this.session?.others() ?? [])].find((p) => p.id === event.player)?.name ?? 'Someone';
+    bus.emit('toast', { text: `${name} was hit by a ${what}!` });
   }
 
   /** Apples in flight and hits: drawn in 3D, with a word for you when you hit or get hit. */
@@ -778,6 +949,7 @@ export class WorldScene extends Phaser.Scene {
         ? new NpcViews(this, session.people, (id) => session.npc(id))
         : undefined;
     this.remoteViews = new RemotePlayerViews(this);
+    this.vehicles2d = new VehicleViews2D(this);
     this.bubbles = new ChatBubbles(this);
     if (session.voice) {
       this.voice = new VoiceChat(
@@ -846,6 +1018,9 @@ export class WorldScene extends Phaser.Scene {
       apple: (event) => {
         this.onApple(event);
       },
+      traffic: (event) => {
+        this.onTraffic(event);
+      },
       connection: (state) => {
         this.connection = state;
         // The server forgets voice on a drop; say it's on again once back.
@@ -872,6 +1047,7 @@ export class WorldScene extends Phaser.Scene {
         }
       }),
       bus.on('ui-ready', () => {
+        this.cameraModeKey = '';
         this.publishState();
       }),
       bus.on('teleport-requested', ({ x, y }) => {
@@ -880,14 +1056,32 @@ export class WorldScene extends Phaser.Scene {
       bus.on('zoom-requested', ({ step }) => {
         this.applyZoomStep(step);
       }),
-      bus.on('touch-move', (move) => {
-        this.controls?.setVirtualMove(move);
+      bus.on('touch-move', ({ move, vector }) => {
+        this.controls?.setVirtualMove(move, vector);
       }),
       bus.on('touch-action', ({ action }) => {
         this.controls?.press(action);
       }),
       bus.on('camera-drag', ({ dx, dy }) => {
         this.world?.orbit(-dx * 0.008, dy * 0.005);
+      }),
+      bus.on('camera-reset-requested', () => {
+        this.resetCamera();
+      }),
+      bus.on('throw-aim', ({ aim }) => {
+        this.stickAim = this.canThrow ? aim : undefined;
+      }),
+      bus.on('throw-release', () => {
+        const held = this.stickAim;
+        const aim = this.currentAim;
+        this.stickAim = undefined;
+        if (held === undefined) return;
+        const session = this.session;
+        if (held !== null && aim && session && this.canThrow) {
+          this.releaseThrow(session, aim, aim.power);
+        } else {
+          this.cancelThrow();
+        }
       }),
       bus.on('environment-change-requested', ({ kind }) => {
         this.requestEnvironment(kind);
@@ -920,9 +1114,16 @@ export class WorldScene extends Phaser.Scene {
       this.applyZoomStep(dy > 0 ? -1 : 1);
     };
     this.input.on(Phaser.Input.Events.POINTER_WHEEL, onWheel);
+    // Right-click while aiming with F cancels the throw (and never opens the browser menu).
+    this.input.mouse?.disableContextMenu();
+    const onRightClick = (pointer: Phaser.Input.Pointer) => {
+      if (pointer.rightButtonDown() && this.controls?.cancelCharge()) this.cancelThrow();
+    };
+    this.input.on(Phaser.Input.Events.POINTER_DOWN, onRightClick);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       for (const off of subscriptions) off();
       this.input.off(Phaser.Input.Events.POINTER_WHEEL, onWheel);
+      this.input.off(Phaser.Input.Events.POINTER_DOWN, onRightClick);
     });
   }
 
@@ -998,7 +1199,7 @@ export class WorldScene extends Phaser.Scene {
     if (step === 0) {
       this.userZoomed = false;
       this.zoomIndex = defaultZoomIndex(this.scale.width, this.scale.height);
-      this.world?.resetCamera();
+      this.resetCamera();
     } else {
       this.userZoomed = true;
       this.zoomIndex = stepZoomIndex(this.zoomIndex, step);

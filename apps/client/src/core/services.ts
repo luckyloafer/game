@@ -1,4 +1,11 @@
-import type { Environment, ItemId, MoveInput, PlaceCategory, PlayerGender } from '@lifesim/shared';
+import type {
+  Environment,
+  ItemId,
+  MoveInput,
+  PlaceCategory,
+  PlayerGender,
+  Vec2,
+} from '@lifesim/shared';
 import type { VoiceState } from '../net/VoiceChat';
 import type { TouchAction } from '../ui/touchInput';
 import { MapLibrary } from '../storage/MapLibrary';
@@ -71,10 +78,21 @@ export interface GameEventMap {
   };
   /** UI → world: zoom one step in (+1) or out (-1), or reset to the default (0). */
   'zoom-requested': { readonly step: -1 | 0 | 1 };
-  /** UI → world: the on-screen joystick (touch devices). */
-  'touch-move': MoveInput;
+  /** UI → world: the move stick (touch devices): keys (8 ways) and its exact direction. */
+  'touch-move': { readonly move: MoveInput; readonly vector: Vec2 | null };
   /** UI → world: the world was dragged (CSS px): turn / tilt the camera. */
   'camera-drag': { readonly dx: number; readonly dy: number };
+  /** UI → world: back to the default camera (behind the player, following them). */
+  'camera-reset-requested': null;
+  /** World → UI: whether the 3D camera is shown, and if it follows the player by itself. */
+  'camera-mode': { readonly available: boolean; readonly following: boolean };
+  /**
+   * UI → world: the throw stick's aim (screen-space unit vector, y down, and power 0..1), or
+   * null while it is back in the middle (letting go there cancels).
+   */
+  'throw-aim': { readonly aim: { x: number; y: number; power: number } | null };
+  /** UI → world: the throw stick was let go: throw at the last aim (or cancel). */
+  'throw-release': null;
   /** UI → world: an on-screen button, acting like its keyboard key. */
   'touch-action': { readonly action: TouchAction };
   /** UI → world: teleport the player as close as possible to this point (world px). */

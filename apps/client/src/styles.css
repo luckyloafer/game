@@ -114,14 +114,6 @@ canvas {
   background: #ffffffd9;
 }
 
-.ls-label--charge span:last-child {
-  padding: 1px 6px;
-  border-radius: 4px;
-  color: #ffd32a;
-  background: #1b1d23cc;
-  letter-spacing: 1px;
-}
-
 /* ---- Modal forms (map editor): Kenney UI art via border-image ---- */
 
 .ls-dialog {

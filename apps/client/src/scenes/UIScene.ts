@@ -30,8 +30,9 @@ const DRAG_THRESHOLD = 8;
 const CONTROLS: readonly [string, string][] = [
   ['WASD', 'Move'],
   ['E', 'Use'],
-  ['F', 'Throw (hold)'],
+  ['F', 'Throw (hold, aim with mouse)'],
   ['Z/C', 'Turn camera'],
+  ['0', 'Reset camera'],
   ['Enter', 'Chat'],
   ['V', 'Voice'],
   ['T', 'Map'],
@@ -41,7 +42,7 @@ const CONTROLS: readonly [string, string][] = [
   ['B', '2D/3D'],
   ['+/−', 'Zoom'],
   ['M', 'Areas'],
-  ['Esc', 'Close'],
+  ['Esc', 'Close / cancel throw'],
 ];
 const VOICE_LABELS: Readonly<
   Record<VoiceState | 'unavailable', { label: string; variant: 'green' | 'grey' | 'yellow' }>
@@ -80,6 +81,8 @@ export class UIScene extends Phaser.Scene {
   private areaTitle!: Phaser.GameObjects.Text;
   private attribution!: Phaser.GameObjects.Text;
   private settingsButton!: Button;
+  private cameraButton!: Button;
+  private cameraAvailable = false;
 
   // Settings panel
   private settingsOpen = false;
@@ -137,9 +140,18 @@ export class UIScene extends Phaser.Scene {
     this.createMapCard();
     this.createSettings();
     this.createPromptAndToast();
-    this.touch = new TouchControls(this, (move) => {
-      bus.emit('touch-move', move);
-    });
+    this.touch = new TouchControls(
+      this,
+      (move, vector) => {
+        bus.emit('touch-move', { move, vector });
+      },
+      (aim) => {
+        bus.emit('throw-aim', { aim });
+      },
+      () => {
+        bus.emit('throw-release', null);
+      },
+    );
     this.touch.setVisible(prefersTouch());
     // Touch laptops and phones that don't report a coarse pointer: show on the first touch.
     const onFirstTouch = (pointer: Phaser.Input.Pointer) => {
@@ -149,8 +161,7 @@ export class UIScene extends Phaser.Scene {
     };
     this.input.on(Phaser.Input.Events.POINTER_DOWN, onFirstTouch);
 
-    // Pressing on the world (not the HUD or the joystick): dragging turns and tilts the 3D
-    // camera; on a touch screen, holding still charges an apple throw, thrown on release.
+    // Dragging the world (not the HUD or a stick) turns and tilts the 3D camera.
     let drag: {
       id: number;
       x: number;
@@ -158,12 +169,10 @@ export class UIScene extends Phaser.Scene {
       startX: number;
       startY: number;
       moved: boolean;
-      throwing: boolean;
     } | null = null;
     const onDragStart = (pointer: Phaser.Input.Pointer) => {
       if (drag || this.worldMap.isOpen || this.touch?.owns(pointer)) return;
       if (this.input.hitTestPointer(pointer).length > 0) return;
-      const throwing = pointer.wasTouch;
       drag = {
         id: pointer.id,
         x: pointer.x,
@@ -171,28 +180,20 @@ export class UIScene extends Phaser.Scene {
         startX: pointer.x,
         startY: pointer.y,
         moved: false,
-        throwing,
       };
-      if (throwing) act('throw-start');
     };
     const onDragMove = (pointer: Phaser.Input.Pointer) => {
       if (!drag || pointer.id !== drag.id || !pointer.isDown) return;
       if (!drag.moved) {
         if (Math.hypot(pointer.x - drag.startX, pointer.y - drag.startY) < DRAG_THRESHOLD) return;
         drag.moved = true;
-        if (drag.throwing) {
-          drag.throwing = false;
-          act('throw-cancel');
-        }
       }
       bus.emit('camera-drag', { dx: pointer.x - drag.x, dy: pointer.y - drag.y });
       drag.x = pointer.x;
       drag.y = pointer.y;
     };
     const onDragEnd = (pointer: Phaser.Input.Pointer) => {
-      if (drag?.id !== pointer.id) return;
-      if (drag.throwing) act('throw-end');
-      drag = null;
+      if (drag?.id === pointer.id) drag = null;
     };
     this.input.on(Phaser.Input.Events.POINTER_DOWN, onDragStart);
     this.input.on(Phaser.Input.Events.POINTER_MOVE, onDragMove);
@@ -281,6 +282,12 @@ export class UIScene extends Phaser.Scene {
       bus.on('map-zoom-requested', ({ step }) => {
         this.worldMap.zoomStep(step);
       }),
+      bus.on('camera-mode', ({ available, following }) => {
+        this.cameraAvailable = available;
+        // Yellow once you've turned the camera yourself: tap to go back behind the player.
+        this.cameraButton.setVariant(following ? 'grey' : 'yellow');
+        this.layout();
+      }),
       bus.on('zoom-changed', ({ zoom }) => {
         this.zoomLabel.setLabel(`${Math.round(zoom * 100)}%`);
         this.layout();
@@ -352,7 +359,7 @@ export class UIScene extends Phaser.Scene {
       this.chat = undefined;
       this.touch?.destroy();
       this.touch = undefined;
-      bus.emit('touch-move', NO_MOVE);
+      bus.emit('touch-move', { move: NO_MOVE, vector: null });
     });
     bus.emit('ui-ready', null);
   }
@@ -379,6 +386,19 @@ export class UIScene extends Phaser.Scene {
         this.setSettingsOpen(!this.settingsOpen);
       },
     }).setDepth(d);
+    // Back to the default view (behind the player); highlighted once you've turned it yourself.
+    this.cameraButton = new Button(this, {
+      label: '⟲ Camera',
+      variant: 'grey',
+      fontSize: 13,
+      bodyFont: true,
+      height: 34,
+      onClick: () => {
+        this.services.bus.emit('camera-reset-requested', null);
+      },
+    })
+      .setDepth(d)
+      .setVisible(false);
   }
 
   private createSettings(): void {
@@ -577,9 +597,16 @@ export class UIScene extends Phaser.Scene {
     this.areaTitle.setPosition(cardX + 12, MARGIN + HEADER / 2 - 1);
     this.fitText(this.areaTitle, this.areaName, cardW - 24);
 
-    // Settings under the card, right-aligned; the player list drops below it.
+    // Settings under the card, right-aligned, with the camera button beside it; the player
+    // list drops below.
     const rowY = MARGIN + cardH + 8;
     this.settingsButton.setPosition(width - MARGIN - this.settingsButton.width, rowY);
+    this.cameraButton
+      .setPosition(
+        width - MARGIN - this.settingsButton.width - 6 - this.cameraButton.width,
+        rowY + this.settingsButton.height - this.cameraButton.height,
+      )
+      .setVisible(this.cameraAvailable);
     const listTop = rowY + this.settingsButton.height + 8;
     const listBottom =
       this.touch?.visible === true ? height - this.touch.height - 8 : height - MARGIN;

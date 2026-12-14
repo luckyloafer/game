@@ -8,6 +8,7 @@ export * from './editor/MapDocument';
 export * from './festival/christmas';
 export * from './festival/festival';
 export * from './sim/throwing';
+export * from './sim/traffic';
 export * from './items/items';
 export * from './items/Inventory';
 export * from './movement/movement';

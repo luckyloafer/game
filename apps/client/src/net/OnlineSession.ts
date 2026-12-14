@@ -2,6 +2,7 @@ import { Client, type Room } from '@colyseus/sdk';
 import {
   appleMessageSchema,
   AREA_ROOM,
+  byteToHeading,
   chatMessageSchema,
   CLIENT_MESSAGES,
   dialogMessageSchema,
@@ -14,6 +15,7 @@ import {
   signalMessageSchema,
   TIMES_OF_DAY,
   toastMessageSchema,
+  trafficMessageSchema,
   welcomeMessageSchema,
   type AreaStateView,
   type ChristmasDecorPlan,
@@ -28,6 +30,7 @@ import {
   type SignalKind,
   type TimeOfDay,
   type Vec2,
+  type VehicleProfile,
   type VoiceConfig,
   type WelcomeMessage,
 } from '@lifesim/shared';
@@ -37,6 +40,7 @@ import type {
   NpcLive,
   OtherPlayer,
   SessionListener,
+  VehicleLive,
   WorldSession,
 } from './WorldSession';
 
@@ -119,6 +123,7 @@ export class OnlineSession implements WorldSession {
   readonly people: readonly NpcProfile[];
   readonly christmas: ChristmasDecorPlan;
   readonly festival: FestivalDecorPlan;
+  readonly vehicles: readonly VehicleProfile[];
   readonly voice: VoiceConfig;
   private listener: SessionListener | undefined;
   private readonly npcs = new Map<number, MutableNpc>();
@@ -138,6 +143,7 @@ export class OnlineSession implements WorldSession {
     this.people = welcome.npcs;
     this.christmas = welcome.christmas;
     this.festival = welcome.festival;
+    this.vehicles = welcome.vehicles;
     this.voice = welcome.voice;
     for (const p of welcome.npcs) {
       this.npcs.set(p.id, {
@@ -211,6 +217,10 @@ export class OnlineSession implements WorldSession {
         const message = parse(appleMessageSchema, payload, SERVER_MESSAGES.APPLE);
         if (message) this.listener?.apple(message);
       }),
+      room.onMessage(SERVER_MESSAGES.TRAFFIC, (payload: unknown) => {
+        const message = parse(trafficMessageSchema, payload, SERVER_MESSAGES.TRAFFIC);
+        if (message) this.listener?.traffic(message);
+      }),
     );
     const onLeave = () => {
       if (!this.disposed) this.listener?.disconnected();
@@ -258,6 +268,11 @@ export class OnlineSession implements WorldSession {
 
   npc(id: number): NpcLive | undefined {
     return this.npcs.get(id);
+  }
+
+  vehicle(id: number): VehicleLive | undefined {
+    const s = this.room.state.vehicles.get(String(id));
+    return s ? { position: { x: s.x, y: s.y }, heading: byteToHeading(s.heading) } : undefined;
   }
 
   others(): Iterable<OtherPlayer> {

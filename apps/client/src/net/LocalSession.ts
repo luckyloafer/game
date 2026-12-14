@@ -11,6 +11,7 @@ import type {
   NpcLive,
   OtherPlayer,
   SessionListener,
+  VehicleLive,
   WorldSession,
 } from './WorldSession';
 
@@ -42,6 +43,15 @@ export class LocalSession implements WorldSession {
 
   get festival() {
     return this.sim.festival;
+  }
+
+  get vehicles() {
+    return this.sim.traffic.profiles;
+  }
+
+  vehicle(id: number): VehicleLive | undefined {
+    const v = this.sim.traffic.state(id);
+    return v ? { position: { x: v.x, y: v.y }, heading: { x: v.hx, y: v.hy } } : undefined;
   }
 
   start(listener: SessionListener): void {
@@ -118,6 +128,7 @@ export class LocalSession implements WorldSession {
       // Offline the only player has the local id; online events name the session.
       this.listener?.apple(event);
     }
+    for (const event of this.sim.drainTrafficEvents()) this.listener?.traffic(event);
   }
 
   dispose(): void {
