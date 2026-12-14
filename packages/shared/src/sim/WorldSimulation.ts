@@ -1,4 +1,4 @@
-import { INTERACTION, MAX_DELTA_SECONDS, PLAYER } from '../constants/game';
+import { INTERACTION, MAX_DELTA_SECONDS, PLAYER, RIDE } from '../constants/game';
 import {
   christmasInputFor,
   planChristmas,
@@ -73,6 +73,7 @@ export interface ActionResult {
 }
 
 const NOTHING: ActionResult = { events: [] };
+const toast = (text: string): ActionResult => ({ events: [{ type: 'toast', text }] });
 
 /** One connected player, as the simulation sees them. */
 export class WorldPlayer implements Body {
@@ -95,6 +96,12 @@ export class WorldPlayer implements Body {
   /** Hit by an apple: can't move until this simulation time (ms). */
   stunnedUntil = 0;
   reaction: Reaction | null = null;
+  /** On a scooter (driving it, or as the passenger). */
+  riding = false;
+  /** As a passenger: the player driving them (null otherwise). */
+  driver: string | null = null;
+  /** As a driver: the player on the back (null otherwise). */
+  passenger: string | null = null;
 
   constructor(
     readonly id: string,
@@ -117,10 +124,12 @@ export function stepPlayer(
   dtMs: number,
   grid: CollisionGrid,
   dir?: number,
+  riding = false,
 ): Vec2 {
   const direction = frameDirection(keys, dir);
   if (dtMs <= 0 || (direction.x === 0 && direction.y === 0)) return position;
-  return moveWithCollision(position, direction, PLAYER.SPEED, dtMs / 1000, PLAYER.HITBOX, grid);
+  const speed = riding ? PLAYER.RIDE_SPEED : PLAYER.SPEED;
+  return moveWithCollision(position, direction, speed, dtMs / 1000, PLAYER.HITBOX, grid);
 }
 
 /** Dialog title for a sign; the body drops a first line that just repeats the title. */
@@ -164,6 +173,8 @@ export class WorldSimulation {
   private projectiles: Projectile[] = [];
   private nextProjectileId = 1;
   private events: ThrowEvent[] = [];
+  /** Ride requests waiting for an answer: passenger → the rider asked, and when. */
+  private readonly rideRequests = new Map<string, { driver: string; at: number }>();
   /** Cars and scooters on the roads. */
   readonly traffic: TrafficSimulation;
 
@@ -268,7 +279,140 @@ export class WorldSimulation {
 
   removePlayer(id: string): void {
     this.endTalk(id);
+    this.dismount(id);
+    for (const [passenger, request] of this.rideRequests) {
+      if (passenger === id || request.driver === id) this.rideRequests.delete(passenger);
+    }
     this.players.delete(id);
+  }
+
+  // --- scooters --------------------------------------------------------------------------------
+
+  /**
+   * Gets on a scooter (everyone has one), or off it. A passenger getting "off" hops off the
+   * back; a driver getting off drops their passenger too.
+   */
+  setRiding(id: string, on: boolean): ActionResult {
+    const p = this.players.get(id);
+    if (!p) return NOTHING;
+    if (p.driver !== null) {
+      if (on) return NOTHING;
+      this.dismount(id);
+      return toast('You got off the scooter.');
+    }
+    if (on === p.riding) return NOTHING;
+    if (on) {
+      if (this.clockMs < p.stunnedUntil) return NOTHING;
+      this.rideRequests.delete(id);
+      p.riding = true;
+      return toast('On your scooter: ride with the stick or WASD (R to get off)');
+    }
+    this.dismount(id);
+    return toast('You got off your scooter.');
+  }
+
+  /** A player asks a nearby rider for a ride; the rider is asked to accept (see answerRide). */
+  requestRide(id: string, driverId: string, nowMs: number): ActionResult & { asked: boolean } {
+    const p = this.players.get(id);
+    const d = this.players.get(driverId);
+    const no = (text: string) => ({ ...toast(text), asked: false });
+    if (!p || !d || id === driverId) return { ...NOTHING, asked: false };
+    if (p.riding || p.driver !== null) return no('You are already on a scooter.');
+    if (!d.riding || d.driver !== null) return no(`${d.name} isn't riding a scooter.`);
+    if (d.passenger !== null) return no(`${d.name} already has someone on the back.`);
+    if (distance(p.position, d.position) > RIDE.REQUEST_RANGE_PX + NET.RANGE_SLACK_PX) {
+      return no(`Get closer to ${d.name} first.`);
+    }
+    const pending = this.rideRequests.get(id);
+    if (pending?.driver === driverId && nowMs - pending.at < RIDE.REQUEST_TTL_MS) {
+      return no(`Waiting for ${d.name} to answer…`);
+    }
+    this.rideRequests.set(id, { driver: driverId, at: nowMs });
+    return { ...toast(`Asked ${d.name} for a ride…`), asked: true };
+  }
+
+  /**
+   * The rider answers a request. Accepting puts the passenger on the back: from then on they
+   * go wherever the rider goes (until either of them gets off, or they are knocked off).
+   */
+  answerRide(
+    driverId: string,
+    passengerId: string,
+    accept: boolean,
+    nowMs: number,
+  ): { driver: ActionResult; passenger: ActionResult } {
+    const d = this.players.get(driverId);
+    const p = this.players.get(passengerId);
+    const request = this.rideRequests.get(passengerId);
+    const none = { driver: NOTHING, passenger: NOTHING };
+    if (!d || !p || request?.driver !== driverId) return none;
+    this.rideRequests.delete(passengerId);
+    if (nowMs - request.at > RIDE.REQUEST_TTL_MS) {
+      return { driver: toast(`${p.name}'s request has expired.`), passenger: NOTHING };
+    }
+    if (!accept) {
+      return {
+        driver: NOTHING,
+        passenger: toast(`${d.name} can't give you a ride right now.`),
+      };
+    }
+    const ok =
+      d.riding &&
+      d.driver === null &&
+      d.passenger === null &&
+      !p.riding &&
+      p.driver === null &&
+      distance(p.position, d.position) <= RIDE.REQUEST_RANGE_PX * 2 + NET.RANGE_SLACK_PX;
+    if (!ok) return { driver: toast(`You can't take ${p.name} now.`), passenger: NOTHING };
+    this.endTalk(passengerId);
+    p.riding = true;
+    p.driver = driverId;
+    d.passenger = passengerId;
+    p.position = d.position;
+    p.facing = d.facing;
+    p.moving = d.moving;
+    return {
+      driver: toast(`${p.name} hopped on the back. Off you go!`),
+      passenger: toast(`You're riding with ${d.name} (R to get off)`),
+    };
+  }
+
+  /** Who asked whom for a ride (pending requests), for the server to show to the rider. */
+  rideRequest(passengerId: string): string | null {
+    return this.rideRequests.get(passengerId)?.driver ?? null;
+  }
+
+  /** Off the scooter: a driver drops their passenger beside them. */
+  private dismount(id: string): void {
+    const p = this.players.get(id);
+    if (!p) return;
+    if (p.driver !== null) {
+      const d = this.players.get(p.driver);
+      if (d?.passenger === id) d.passenger = null;
+      p.driver = null;
+      p.riding = false;
+      p.moving = false;
+      // Step off to the side (wherever there is room).
+      p.position = moveWithCollision(p.position, { x: 1, y: 0.4 }, 18, 1, p.hitbox, this.grid);
+      return;
+    }
+    if (p.passenger !== null) this.dismount(p.passenger);
+    p.riding = false;
+  }
+
+  /** Passengers sit on the back: they go where their rider goes. */
+  private carryPassengers(): void {
+    for (const p of this.players.values()) {
+      if (p.driver === null) continue;
+      const d = this.players.get(p.driver);
+      if (!d?.riding || d.passenger !== p.id) {
+        this.dismount(p.id);
+        continue;
+      }
+      p.position = d.position;
+      p.facing = d.facing;
+      p.moving = d.moving;
+    }
   }
 
   /**
@@ -290,14 +434,17 @@ export class WorldSimulation {
         continue;
       }
       if (p.reaction !== null) p.reaction = null;
+      // On the back of someone's scooter: they steer.
+      if (p.driver !== null) continue;
       const direction = frameDirection(frame.keys, frame.dir);
       p.moving = direction.x !== 0 || direction.y !== 0;
       p.facing = facingFromVector(direction, p.facing);
       const dt = Math.min(frame.dt, p.budgetMs);
       if (dt <= 0 || !p.moving) continue;
       p.budgetMs -= dt;
-      p.position = stepPlayer(p.position, frame.keys, dt, this.grid, frame.dir);
+      p.position = stepPlayer(p.position, frame.keys, dt, this.grid, frame.dir, p.riding);
     }
+    this.carryPassengers();
   }
 
   /** Uses a door, item or sign. */
@@ -369,6 +516,7 @@ export class WorldSimulation {
     const destination = resolveTeleport(this.grid, this.reachable, target);
     if (!destination) return { events: [{ type: 'toast', text: "You can't get there." }] };
     p.lastTeleportAt = nowMs;
+    this.dismount(id);
     p.position = destination;
     p.moving = false;
     return { events: [{ type: 'toast', text: 'Teleported' }] };
@@ -425,6 +573,12 @@ export class WorldSimulation {
   tick(deltaSeconds: number): void {
     this.clockMs += Math.max(0, deltaSeconds) * 1000;
     this.stepProjectiles(Math.min(Math.max(deltaSeconds, 0), 0.25));
+    // Back on their feet when the stun ends (whether or not they are pressing anything: the
+    // client holds input back while it sees them knocked down, so waiting for input would
+    // leave them lying there for good).
+    for (const p of this.players.values()) {
+      if (p.reaction !== null && this.clockMs >= p.stunnedUntil) p.reaction = null;
+    }
     for (const p of this.players.values()) {
       if (p.talkingTo === null) continue;
       const agent = this.npcs.get(p.talkingTo);
@@ -439,6 +593,7 @@ export class WorldSimulation {
     const positions: Vec2[] = [];
     for (const p of this.players.values()) positions.push(p.position);
     this.npcs.update(deltaSeconds, positions);
+    this.carryPassengers();
     const accidents = this.traffic.step(
       deltaSeconds,
       this.clockMs,
@@ -467,6 +622,8 @@ export class WorldSimulation {
     );
     p.stunnedUntil = this.clockMs + TRAFFIC.STUN_MS[accident.reaction];
     p.reaction = accident.reaction;
+    // Knocked off the scooter (and the passenger with it).
+    if (p.riding) this.dismount(p.driver ?? p.id);
     p.moving = false;
     this.endTalk(p.id);
   }
@@ -533,11 +690,15 @@ export class WorldSimulation {
     const dir = { x: a.dx, y: a.dy };
     for (const p of this.players.values()) {
       if (p.id === a.by || !near(p.position)) continue;
+      // Nobody hits the person sharing their scooter.
+      if (p.driver === a.by || p.passenger === a.by) continue;
       const push = THROW.KNOCKBACK_PX[reaction];
       if (push > 0) p.position = moveWithCollision(p.position, dir, push, 1, p.hitbox, this.grid);
       p.stunnedUntil = this.clockMs + THROW.REACTION_MS[reaction];
       p.reaction = reaction;
       p.moving = false;
+      // A hard hit knocks a rider off the scooter (and the passenger with it).
+      if (reaction === 'fall' && p.riding) this.dismount(p.driver ?? p.id);
       this.endTalk(p.id);
       this.pushHit(a, { kind: 'player', id: p.id }, reaction, impact, p.position);
       return true;

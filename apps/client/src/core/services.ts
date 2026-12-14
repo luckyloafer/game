@@ -84,6 +84,16 @@ export interface GameEventMap {
   'camera-drag': { readonly dx: number; readonly dy: number };
   /** UI → world: back to the default camera (behind the player, following them). */
   'camera-reset-requested': null;
+  /** UI → world: get on / off the scooter (the Ride button). */
+  'ride-toggle-requested': null;
+  /** World → UI: riding a scooter (driving or on the back). */
+  'ride-state': { readonly riding: boolean; readonly passenger: boolean };
+  /** World → UI: someone asks you (riding) for a ride. */
+  'ride-request': { readonly from: string; readonly name: string };
+  /** UI → world: your answer to a ride request. */
+  'ride-answer': { readonly from: string; readonly accept: boolean };
+  /** UI → world: a ride request is on screen (Y / N answer it instead of their usual jobs). */
+  'ride-request-open': { readonly open: boolean };
   /** World → UI: whether the 3D camera is shown, and if it follows the player by itself. */
   'camera-mode': { readonly available: boolean; readonly following: boolean };
   /**
@@ -119,14 +129,16 @@ export interface GameEventMap {
   'chat-available': { readonly available: boolean };
   /** World → UI: open the chat box (Enter or /). */
   'chat-open-requested': null;
-  /** UI → world: send a chat line. */
-  'chat-send-requested': { readonly text: string };
+  /** UI → world: send a chat line (to everyone nearby, or privately to one player). */
+  'chat-send-requested': { readonly text: string; readonly to: string | null };
   /** World → UI: a chat line to show (already cleaned up by the server). */
   'chat-line': {
     readonly id: string;
     readonly name: string;
     readonly text: string;
     readonly self: boolean;
+    /** Private messages: who it was sent to. */
+    readonly to: { readonly id: string; readonly name: string } | null;
   };
   /** UI → world: mute or unmute a player (their chat and voice). */
   'mute-toggle-requested': { readonly id: string; readonly name: string };

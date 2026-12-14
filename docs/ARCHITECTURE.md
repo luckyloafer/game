@@ -159,7 +159,8 @@ validated with `parseWorldMap` / `parseRoads` before anything is built.
   it hits the first player/NPC whose hitbox it crosses (not the thrower) or lands on a wall /
   the ground. The impact (speed × power) picks a reaction — flinch, stumble (knock-back) or
   fall (stun) — applied by `NpcSimulation.hit` or to the player (`stunnedUntil`; inputs are
-  ignored meanwhile). Events (`thrown`, `hit`, `landed`) are drained each tick and broadcast as
+  ignored meanwhile, and `tick` clears the reaction when the stun ends — the client holds
+  input back while it sees the reaction, so clearing it on input would never happen). Events (`thrown`, `hit`, `landed`) are drained each tick and broadcast as
   `APPLE` messages (offline, LocalSession forwards them directly); reactions are synced in the
   state so late joiners see people lying on the ground. Aiming is client-side: the throw stick
   (screen vector → world via the camera yaw, power from how far it is pushed) or F held with
@@ -297,10 +298,21 @@ Browser (apps/client)                                Game server (apps/server, C
 - **Reconnection.** An unexpected drop keeps the player's place for 20 s (`onDrop` →
   `allowReconnection`); the SDK retries for about as long and the HUD shows
   _Reconnecting…_. After that, a _Disconnected_ dialog takes the player back to the area list.
-- **Proximity chat.** `chat` → the room normalises the line (`normalizeChatText`, shared),
-  rate-limits it and sends `{from, name, text}` to every client whose player is within
-  `CHAT.RANGE_PX`. The client shows it in the DOM chat box (`ui/dom/ChatPanel`) and as a
-  speech bubble (`systems/ChatBubbles`); mutes are client-side.
+- **Proximity and private chat.** `chat` → the room normalises the line (`normalizeChatText`,
+  shared), rate-limits it and sends `{from, name, text}` to every client whose player is within
+  `CHAT.RANGE_PX`. With `to` (a session id) it is private: only the recipient (anywhere in the
+  area) and the sender get it, with `to` / `toName`. The client shows it in the always-visible
+  DOM chat box (`ui/dom/ChatPanel`: Chat button with unread count, a recipient select, mute
+  for the selected player) and — public lines only — as a speech bubble
+  (`systems/ChatBubbles`); mutes are client-side.
+- **Scooters (shared, `WorldSimulation`).** `setRiding` toggles `WorldPlayer.riding`
+  (`stepPlayer` then uses `PLAYER.RIDE_SPEED`; the client predicts with the authority's
+  `riding`). `requestRide` stores a pending request (≤ `RIDE.REQUEST_RANGE_PX`, 20 s) and the
+  room sends the rider a `RIDE_REQUEST` message; `answerRide` links `passenger.driver` /
+  `driver.passenger`. Passengers' inputs are ignored and `carryPassengers` puts them on the
+  driver each tick; getting off, teleporting, leaving or a hard knock (`fall` apple, traffic
+  accident) unlinks both. `riding` and `driver` are synced in `PlayerState`; renderers put
+  a scooter under each driver and seat passengers behind (3D: Mini Character `drive` pose).
 - **Proximity voice.** `net/VoiceChat` runs a small WebRTC mesh: every 250 ms
   `planVoicePeers` picks the nearest players with voice on (≤ 6, within `VOICE.RANGE_PX`,
   kept until `DROP_PX`); the lower session id places each call so two players never call each

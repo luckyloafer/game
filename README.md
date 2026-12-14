@@ -37,13 +37,12 @@ shares it. If no server is reachable the area opens **offline** in your browser 
 HUD says _Offline_). Maps made in the map editor are always played offline. A dropped
 connection reconnects automatically within 20 s.
 
-The screen stays clear while you play: only the **minimap** (top-right), a **⚙ Settings** button
-and a small **⟲ Camera** button under it and, on touch screens, the move and throw sticks are
-always shown. Everything else — your name,
-status and items, zoom, 2D/3D view, the full-screen map, the player list, time of day,
-Christmas, voice, chat, leaving the area and the keyboard shortcuts — is in the Settings panel
-(click outside it, × or Esc to close). Prompts, dialogs, messages and chat appear only when
-needed.
+The screen stays clear while you play: only the **minimap** (top-right) with a **⚙ Settings**,
+a small **⟲ Camera** and a **🛵 Ride** button under it, the **💬 Chat** button and recent chat
+(top-left) and, on touch screens, the move and throw sticks are always shown. Everything else —
+your name, status and items, zoom, 2D/3D view, the full-screen map, the player list, time of
+day, Christmas, voice, leaving the area and the keyboard shortcuts — is in the Settings panel
+(click outside it, × or Esc to close). Prompts, dialogs and messages appear only when needed.
 
 **Camera.** In 3D the camera is a third-person view: low behind your character. Walking forwards
 swings it round behind you (pushing forward-left or forward-right steers gently round a
@@ -64,12 +63,14 @@ Controls:
 | Drag with the mouse / finger    | Look around (3D): turn and tilt the camera; it stops following you |
 | Z / C                           | Turn the camera left / right (3D)                                  |
 | `0` or **⟲ Camera**             | Camera back behind you (following again); `0` also resets zoom     |
-| Enter or `/`                    | Chat with players near you (Enter sends, Esc cancels)              |
+| Enter or `/` (or **💬 Chat**)   | Chat to players near you, or privately to anyone (Esc cancels)     |
 | V (or **Voice** in Settings)    | Voice chat on/off: talk to players near you with your microphone   |
 | Mouse wheel, `+` / `−`          | Zoom in / out (25 %–400 %) (also in Settings)                      |
 | Click the minimap               | Teleport to that spot                                              |
 | T (or **Map** in Settings)      | Full-screen map (see below); T/Esc close                           |
 | P (or **Players** in Settings)  | Who has joined the area — click a name to find them on the map     |
+| R (or **🛵 Ride**)              | Get on / off your scooter (a passenger: hop off)                   |
+| E next to a rider               | Ask them for a ride; they answer with Y / N (or Accept / Decline)  |
 | B                               | 3D world on/off (Kenney 3D models, or the classic 2D tile view)    |
 | M                               | Back to the area picker (or the map editor / My maps)              |
 | Esc                             | Cancel a throw / close dialogs, the map, Settings                  |
@@ -97,28 +98,50 @@ person is; the minimap shows other players as blue dots. On the full-screen map 
   cancel") and let go to **cancel**;
 - **tap the prompt** ("Tap · Talk to Ravi…") to use, talk or open; tap a dialog to close it;
 - **drag** across the world to look around (the **⟲ Camera** button puts the camera back);
-- chat, 2D/3D, the map, zoom and leaving the area are in **⚙ Settings**.
+- chat is the **💬 Chat** button (top-left); the scooter is **🛵 Ride**; 2D/3D, the map, zoom
+  and leaving the area are in **⚙ Settings**.
 
 **Throwing apples.** Apples are unlimited (with a short cooldown) and fly exactly where you aim
 (any direction), arcing over the crowd. The server decides who gets hit
 and how hard: a soft throw makes people **flinch**, a harder one makes them **stumble** back, and
-a full-power throw knocks them **over** — they lie on the ground for a moment, get up and tell
-you what they think of it. Players react the same way (and can't move while stunned). Missed
+a full-power throw knocks them **over** — they drop to the ground, bounce straight back up
+(about a second) and tell you what they think of it. Players react the same way (and can't
+move until they're up again). Missed
 apples splat on walls or the ground.
+
+## Scooters
+
+Everyone has a scooter: press **R** (or **🛵 Ride**) to get on — you ride about twice as fast
+as you walk, steering with WASD or the move stick — and again to get off.
+
+**Giving someone a lift.** Walk up to a player riding alone and press **E** (or tap the prompt
+"Ask Asha for a ride"). The rider sees "Ravi wants a ride on your scooter" with **Accept (Y)**
+and **Decline (N)**. If they accept, you sit on the back and go wherever they ride (you can
+still throw apples). Press **R** (or tap "Get off") to hop off; when the rider gets off, so do
+you. A hard knock — a full-power apple, or a car — throws both of you off the scooter.
 
 ## Talking to other players
 
-- **Text chat:** press **Enter** (or `/`), type, press **Enter**. Everyone within about 12 tiles
-  sees it in the chat box (bottom-left) and in a bubble above your head; players further away
-  don't. If nobody is close enough, you're told. Click a name in the chat box to **mute** (or
-  unmute) that player's chat and voice.
-- **Voice chat:** press **V** or **Voice** in Settings and allow the microphone. You hear the
-  players within about 10 tiles who have voice on (their name tag turns green with a 🎙), louder
-  the closer they are; connections open and close by themselves as you walk around (up to the
-  6 nearest). The button shows how many people you're talking with.
+- **Text chat:** the **💬 Chat** button (top-left, with the number of unread messages) or
+  **Enter** (or `/`) opens the chat box. With **To: Everyone nearby**, everyone within about 12
+  tiles sees it in the chat box and in a bubble above your head; if nobody is close enough,
+  you're told. Pick a player in **To** (or click their name in the chat) to send a **private
+  message**: only the two of you see it (in purple, "✉ Ravi → you"), wherever they are in the
+  area, and they get a notice. **🔇 Mute** (next to the selected player) mutes or unmutes their
+  chat and voice.
+- **Voice chat:** press **V** or **Voice** in Settings and allow the microphone. **Both** players
+  need voice on: you're told when someone near you has switched it on (and, when you switch it
+  on, whether anyone near you has). You hear the players within about 10 tiles who have voice
+  on (their name tag gets a 🎙), louder the closer they are; connections open and close by
+  themselves as you walk around (up to the 6 nearest), with a "Talking with …" message when
+  one opens. The Voice button shows how many people you're talking with. On phones, a voice
+  that the browser won't play yet starts with your next tap.
 - Voice goes directly between browsers (WebRTC); the game server only introduces nearby players
-  to each other and never hears the audio. Most home and office networks work as is; a few
-  strict networks need a TURN relay (see _Deploy to Render_).
+  to each other and never hears the audio. Most home networks work as is. Office networks and
+  mobile data often block direct connections: you then see "Couldn't connect voice with …"
+  (it keeps retrying), and the fix is a TURN relay on the server (see _Deploy to Render_).
+  The microphone only works on secure pages: `https://…` or `http://localhost` (not
+  `http://192.168…` addresses on your network).
 
 ## Day, night and Christmas
 
@@ -158,7 +181,7 @@ stopping for people crossing (and honking: **Beep beep!**). Everyone in the area
 traffic: it is simulated on the game server (in the browser offline) and synced to all players.
 
 **Watch out:** a vehicle at speed can't stop for a player who steps in front of it. A car
-knocks you **down** (you lie in the road for about 3 s); a slow scooter makes you **stumble**.
+knocks you **down** (about 1.5 s); a slow scooter makes you **stumble**.
 You're pushed out of its way, your screen shakes, and the driver stops and honks before driving
 on. You can't walk until you're back on your feet, and you're safe from another hit for a few
 seconds. Vehicles that are already slow (moving off, queuing) wait and honk at you instead.
@@ -294,10 +317,13 @@ allowed to connect defaults to the service's own URL (add custom domains to `ALL
 client IPs for the per-IP limits come from Cloudflare's `CF-Connecting-IP` header.
 
 **Voice chat on Render.** Out of the box, browsers find each other with a public STUN server
-(`STUN_URLS`), which works on most networks. Players on very strict networks (some offices,
-mobile carriers) need a **TURN relay** — e.g. a free tier from Metered or Cloudflare Calls, or
-your own coturn — set `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL` in the Render
-dashboard. With a relay you can also set `VOICE_RELAY_ONLY=true` so players never learn each
+(`STUN_URLS`), which works when both players are on ordinary home networks. Players on office
+networks or **mobile data** usually need a **TURN relay** (if voice says "Couldn't connect voice
+with …", this is why) — e.g. a free tier from Metered (metered.ca/stun-turn) or Cloudflare
+Calls, or your own coturn. Set `TURN_URLS` (e.g.
+`turn:global.relay.metered.ca:80,turn:global.relay.metered.ca:443?transport=tcp,turns:global.relay.metered.ca:443`),
+`TURN_USERNAME` and `TURN_CREDENTIAL` in the Render dashboard (Environment) and redeploy.
+With a relay you can also set `VOICE_RELAY_ONLY=true` so players never learn each
 other's IP addresses (without it, players who talk directly can see each other's IP).
 The **free plan** sleeps after 15 minutes without visitors (the next visit takes about a minute
 to wake it, and the world restarts); choose a paid plan for an always-on world.

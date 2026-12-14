@@ -5,6 +5,8 @@ import type { OtherPlayer } from './WorldSession';
 const GATHER_TIMEOUT_MS = 2500;
 /** After a failed connection, wait before trying the same player again (ms). */
 const RETRY_AFTER_MS = 10_000;
+/** User gestures that let the browser start audio. */
+const UNLOCK_EVENTS = ['pointerdown', 'keydown', 'touchend'] as const;
 /** After the other side hangs up, wait this long before calling them again (ms). */
 const RECALL_AFTER_MS = 3000;
 /** A call nobody answers is abandoned after this long (ms). */
@@ -54,11 +56,20 @@ interface Peer {
   readonly pc: RTCPeerConnection;
   readonly createdAt: number;
   audio: HTMLAudioElement | null;
+  /** When the connection dropped to "disconnected" (null while fine). */
+  disconnectedAt: number | null;
+  announced: boolean;
 }
 
-export type VoiceState = 'off' | 'starting' | 'on' | 'denied' | 'unsupported';
+export type VoiceState = 'off' | 'starting' | 'on' | 'denied' | 'unsupported' | 'insecure';
+
+/** What happened to a voice connection (for messages to the player). */
+export type VoicePeerEvent = 'connected' | 'failed';
 
 type Signal = (to: string, kind: 'offer' | 'answer' | 'bye', sdp?: string) => void;
+
+/** A connection that stays "disconnected" this long is given up (it rarely comes back). */
+const DISCONNECTED_GIVE_UP_MS = 6000;
 
 /** Waits until the browser has found its network candidates (so one message carries all). */
 function gathered(pc: RTCPeerConnection): Promise<void> {
@@ -90,17 +101,31 @@ export class VoiceChat {
   private readonly audioRoot: HTMLElement;
   private muted: ReadonlySet<string> = new Set();
   private current: VoiceState = 'off';
+  /** Voices the browser refused to play until the player touches the page (autoplay rules). */
+  private readonly blocked = new Set<HTMLAudioElement>();
 
   constructor(
     private readonly config: VoiceConfig,
     private readonly signal: Signal,
     private readonly onState: (state: VoiceState) => void,
+    private readonly onPeer: (id: string, event: VoicePeerEvent) => void = () => undefined,
   ) {
     this.audioRoot = document.createElement('div');
     this.audioRoot.className = 'ls-voice-audio';
     this.audioRoot.setAttribute('aria-hidden', 'true');
     document.body.append(this.audioRoot);
+    for (const type of UNLOCK_EVENTS) document.addEventListener(type, this.unlock, true);
   }
+
+  /** Any tap, click or key press lets blocked voices play (phones block audio until then). */
+  private readonly unlock = (): void => {
+    for (const audio of [...this.blocked]) {
+      audio
+        .play()
+        .then(() => this.blocked.delete(audio))
+        .catch(() => undefined);
+    }
+  };
 
   get state(): VoiceState {
     return this.current;
@@ -120,6 +145,11 @@ export class VoiceChat {
   /** Opens the microphone (the browser asks the player for permission the first time). */
   async enable(): Promise<boolean> {
     if (this.current === 'on' || this.current === 'starting') return this.current === 'on';
+    // Browsers only give the microphone to secure pages (https, or localhost).
+    if (!window.isSecureContext) {
+      this.setState('insecure');
+      return false;
+    }
     if (typeof RTCPeerConnection === 'undefined' || !('mediaDevices' in navigator)) {
       this.setState('unsupported');
       return false;
@@ -169,9 +199,19 @@ export class VoiceChat {
       void this.call(id);
     }
     for (const [id, peer] of [...this.peers]) {
-      if (peer.pc.connectionState !== 'connected' && now - peer.createdAt > ANSWER_TIMEOUT_MS) {
+      const state = peer.pc.connectionState;
+      if (state !== 'connected' && now - peer.createdAt > ANSWER_TIMEOUT_MS && !peer.announced) {
         this.fail(id);
         continue;
+      }
+      if (state === 'disconnected') {
+        peer.disconnectedAt ??= now;
+        if (now - peer.disconnectedAt > DISCONNECTED_GIVE_UP_MS) {
+          this.fail(id);
+          continue;
+        }
+      } else {
+        peer.disconnectedAt = null;
       }
       const at = this.positions.get(id);
       if (peer.audio && at) peer.audio.volume = voiceVolume(distance(me, at));
@@ -221,6 +261,8 @@ export class VoiceChat {
 
   dispose(): void {
     this.disable();
+    for (const type of UNLOCK_EVENTS) document.removeEventListener(type, this.unlock, true);
+    this.blocked.clear();
     this.audioRoot.remove();
   }
 
@@ -247,7 +289,13 @@ export class VoiceChat {
       iceTransportPolicy: this.config.relayOnly ? 'relay' : 'all',
       bundlePolicy: 'max-bundle',
     });
-    const peer: Peer = { pc, createdAt: performance.now(), audio: null };
+    const peer: Peer = {
+      pc,
+      createdAt: performance.now(),
+      audio: null,
+      disconnectedAt: null,
+      announced: false,
+    };
     this.peers.set(id, peer);
     for (const track of this.stream?.getAudioTracks() ?? []) {
       if (this.stream) pc.addTrack(track, this.stream);
@@ -261,16 +309,26 @@ export class VoiceChat {
       if (!peer.audio) this.audioRoot.append(audio);
       peer.audio = audio;
       audio.play().catch(() => {
-        // Playback starts with the next user gesture if the browser blocked it.
+        // Blocked by the browser's autoplay rules: played on the player's next tap or key.
+        this.blocked.add(audio);
       });
     });
     pc.addEventListener('connectionstatechange', () => {
-      if (pc.connectionState === 'failed' && this.peers.get(id) === peer) this.fail(id);
+      if (this.peers.get(id) !== peer) return;
+      if (pc.connectionState === 'failed') {
+        this.fail(id);
+      } else if (pc.connectionState === 'connected' && !peer.announced) {
+        peer.announced = true;
+        this.onPeer(id, 'connected');
+      }
     });
     return peer;
   }
 
   private fail(id: string): void {
+    const peer = this.peers.get(id);
+    // Only tell the player about connections that never worked (not ones they walked out of).
+    if (peer && !peer.announced) this.onPeer(id, 'failed');
     this.failedAt.set(id, performance.now());
     this.close(id, true);
   }
@@ -281,6 +339,7 @@ export class VoiceChat {
     this.peers.delete(id);
     peer.pc.close();
     if (peer.audio) {
+      this.blocked.delete(peer.audio);
       peer.audio.srcObject = null;
       peer.audio.remove();
     }

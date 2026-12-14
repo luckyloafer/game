@@ -9,7 +9,8 @@ export type ZoomStep = -1 | 0 | 1;
 /**
  * Keyboard bindings: WASD / arrows move, E / Space interact, Enter or / opens chat, V toggles
  * voice chat, Esc cancels,
- * T toggles the world map, P lists the players, M changes area, + / - / 0 zoom, N cycles
+ * T toggles the world map, P lists the players, R gets on / off a scooter, M changes area,
+ * + / - / 0 zoom, N cycles
  * day/evening/night,
  * X toggles Christmas, B switches between the 3D and 2D views, Z / C turn the camera and
  * holding F charges an apple throw (released to throw).
@@ -30,6 +31,7 @@ export class InputController {
   private changeAreaQueued = false;
   private toggleMapQueued = false;
   private playersQueued = false;
+  private rideQueued = false;
   private timeOfDayQueued = false;
   private christmasQueued = false;
   private chatQueued = false;
@@ -85,6 +87,9 @@ export class InputController {
     });
     onPress([K.P], () => {
       this.playersQueued = true;
+    });
+    onPress([K.R], () => {
+      this.rideQueued = true;
     });
     onPress([K.N], () => {
       this.timeOfDayQueued = true;
@@ -219,6 +224,12 @@ export class InputController {
   consumePlayers(): boolean {
     const queued = this.playersQueued;
     this.playersQueued = false;
+    return queued;
+  }
+
+  consumeRide(): boolean {
+    const queued = this.rideQueued;
+    this.rideQueued = false;
     return queued;
   }
 

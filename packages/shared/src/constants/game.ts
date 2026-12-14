@@ -10,8 +10,17 @@ export const MAX_MOVE_STEP_PX = 4;
 export const PLAYER = {
   /** Walk speed in pixels per second. */
   SPEED: 120,
+  /** On a scooter. */
+  RIDE_SPEED: 250,
   /** Collision box anchored at the character's feet (bottom-centre). */
   HITBOX: { width: 18, height: 10 },
+} as const;
+
+export const RIDE = {
+  /** A passenger asks a rider this close (px). */
+  REQUEST_RANGE_PX: 80,
+  /** An unanswered request lapses after this long (ms). */
+  REQUEST_TTL_MS: 20_000,
 } as const;
 
 export const INTERACTION = {

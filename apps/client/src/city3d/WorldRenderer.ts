@@ -57,6 +57,15 @@ const CROWD_SHADOW_PX = 360;
 const PLACE_RANGE_PX = 300;
 /** Horns are shown this close to you (px). */
 const HONK_RANGE_PX = 520;
+/** A passenger sits this far behind the driver (px). */
+const PILLION_PX = 8;
+
+/** A steady scooter colour for each rider. */
+const variantOf = (key: string): number => {
+  let h = 0;
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  return h;
+};
 const LAMP_LIGHTS = 6;
 const ICONS_URL = 'assets/sprites/icons.png';
 const EMOTES_URL = 'assets/sprites/emotes.png';
@@ -101,6 +110,9 @@ export interface SelfView {
   readonly name: string;
   /** Turned this way (radians, as `atan2(dx, dy)`) while aiming or throwing; else null. */
   readonly heading: number | null;
+  /** On a scooter; and whose back seat (their player id) when a passenger. */
+  readonly riding: boolean;
+  readonly driver: string | null;
 }
 
 /** A throw being aimed: unit direction (world) and power 0..1. */
@@ -249,6 +261,8 @@ export class WorldRenderer {
   private readonly raycaster = new THREE.Raycaster();
   private readonly people = new Map<string, CharacterView>();
   private vehicleViews: VehicleViews | null = null;
+  /** Scooters players are riding (by character key). */
+  private readonly riderScooters = new Map<string, THREE.Group>();
   private readonly flights = new Map<number, Flight>();
   private readonly bursts: Burst[] = [];
   private nextFirework = 0;
@@ -891,26 +905,90 @@ export class WorldRenderer {
       return view;
     };
 
+    // Players (you and the others): walking, or on a scooter — drivers first, so a passenger
+    // can sit behind their driver, facing the same way.
+    interface Person {
+      readonly key: string;
+      readonly model: string;
+      readonly x: number;
+      readonly y: number;
+      readonly facing: OtherPlayer['facing'];
+      readonly moving: boolean;
+      readonly reaction: Reaction | null;
+      readonly heading: number | null;
+      readonly riding: boolean;
+      readonly driverKey: string | null;
+    }
+    const keyOf = (id: string) => (f.self && id === f.self.key ? 'self' : `p:${id}`);
+    const players: Person[] = [];
     if (f.self) {
-      const view = ensure('self', characterFor(assets, f.self.gender, 'self-a'));
-      view?.update(dt, {
+      players.push({
+        key: 'self',
+        model: characterFor(assets, f.self.gender, 'self-a'),
         x: f.self.x,
         y: f.self.y,
         facing: f.self.facing,
-        pose: f.self.moving ? 'walk' : 'idle',
+        moving: f.self.moving,
         reaction: f.self.reaction,
         heading: f.self.heading,
+        riding: f.self.riding,
+        driverKey: f.self.driver === null ? null : keyOf(f.self.driver),
       });
     }
     for (const p of f.others) {
-      const view = ensure(`p:${p.id}`, characterFor(assets, p.gender, p.id));
-      view?.update(dt, {
+      players.push({
+        key: `p:${p.id}`,
+        model: characterFor(assets, p.gender, p.id),
         x: p.position.x,
         y: p.position.y,
         facing: p.facing,
-        pose: p.moving ? 'walk' : 'idle',
+        moving: p.moving,
         reaction: p.reaction,
+        heading: null,
+        riding: p.riding,
+        driverKey: p.driver === null ? null : keyOf(p.driver),
       });
+    }
+    players.sort((a, b) => Number(a.driverKey !== null) - Number(b.driverKey !== null));
+    const scooters = new Set<string>();
+    for (const person of players) {
+      const view = ensure(person.key, person.model);
+      if (!view) continue;
+      const driver = person.driverKey === null ? undefined : this.people.get(person.driverKey);
+      let { x, y, heading } = person;
+      if (driver) {
+        // On the back seat: a little behind the driver, facing where they go.
+        heading = driver.facingAngle;
+        x = driver.root.position.x - Math.sin(heading) * PILLION_PX;
+        y = driver.root.position.z - Math.cos(heading) * PILLION_PX;
+      }
+      view.update(dt, {
+        x,
+        y,
+        facing: person.facing,
+        pose: person.riding ? 'drive' : person.moving ? 'walk' : 'idle',
+        reaction: person.reaction,
+        heading,
+      });
+      if (!person.riding) continue;
+      view.root.position.y = driver ? 7 : 4;
+      if (driver) continue;
+      let scooter = this.riderScooters.get(person.key);
+      if (!scooter && this.vehicleViews) {
+        scooter = this.vehicleViews.scooter(variantOf(person.key));
+        this.scene.add(scooter);
+        this.riderScooters.set(person.key, scooter);
+      }
+      if (scooter) {
+        scooter.position.set(view.root.position.x, 0, view.root.position.z);
+        scooter.rotation.y = view.facingAngle;
+        scooters.add(person.key);
+      }
+    }
+    for (const [key, scooter] of this.riderScooters) {
+      if (scooters.has(key)) continue;
+      scooter.removeFromParent();
+      this.riderScooters.delete(key);
     }
 
     // The crowd: only the people near the view are 3D (they are many).

@@ -106,6 +106,12 @@ export const CLIENT_MESSAGES = {
   VOICE: 'voice',
   SIGNAL: 'signal',
   THROW: 'throw',
+  /** Get on or off a scooter (a passenger: hop off). */
+  RIDE: 'ride',
+  /** Ask a nearby rider for a ride. */
+  RIDE_REQUEST: 'ride-request',
+  /** A rider accepts or declines a request. */
+  RIDE_ANSWER: 'ride-answer',
 } as const;
 
 const KEY_BITS = { up: 1, down: 2, left: 4, right: 8 } as const;
@@ -182,16 +188,32 @@ export const interactSchema = z.strictObject({ id: objectIdSchema });
 export const talkSchema = z.strictObject({ id: objectIdSchema });
 export const endTalkSchema = z.strictObject({});
 /** Raw text; the server normalises it (normalizeChatText) before anyone sees it. */
+const sessionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,32}$/);
+
+/** Chat: to everyone nearby, or (with `to`) privately to one player anywhere in the area. */
 export const chatSchema = z.strictObject({
   text: z
     .string()
     .min(1)
     .max(CHAT.MAX_LENGTH * 2),
+  to: sessionIdSchema.optional(),
 });
 /** Voice chat on or off (the microphone is only ever opened by the player). */
 export const voiceSchema = z.strictObject({ enabled: z.boolean() });
+export const rideSchema = z.strictObject({ on: z.boolean() });
+export const rideRequestSchema = z.strictObject({ to: sessionIdSchema });
+export const rideAnswerSchema = z.strictObject({ from: sessionIdSchema, accept: z.boolean() });
 
-const sessionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,32}$/);
+/** Server → rider: someone nearby asks for a ride. */
+export interface RideRequestMessage {
+  readonly from: string;
+  readonly name: string;
+}
+export const rideRequestMessageSchema = z.strictObject({
+  from: sessionIdSchema,
+  name: z.string().max(PLAYER_NAME.MAX * 4),
+}) satisfies z.ZodType<RideRequestMessage>;
+
 const SIGNAL_KINDS = ['offer', 'answer', 'bye'] as const;
 export type SignalKind = (typeof SIGNAL_KINDS)[number];
 
@@ -232,6 +254,8 @@ export const SERVER_MESSAGES = {
   APPLE: 'apple',
   /** Traffic events (honks, accidents) for everyone in the area. */
   TRAFFIC: 'traffic',
+  /** To a rider: someone asks for a ride. */
+  RIDE_REQUEST: 'ride-request',
 } as const;
 
 /** How browsers reach each other for voice (STUN finds addresses; TURN relays audio). */
@@ -252,6 +276,9 @@ export interface ChatMessage {
   readonly from: string;
   readonly name: string;
   readonly text: string;
+  /** Private messages: who it was sent to (session id and name). */
+  readonly to?: string;
+  readonly toName?: string;
 }
 
 export interface SignalMessage {
@@ -420,6 +447,11 @@ export const chatMessageSchema = z.strictObject({
     .string()
     .min(1)
     .max(CHAT.MAX_LENGTH * 2),
+  to: sessionIdSchema.optional(),
+  toName: z
+    .string()
+    .max(PLAYER_NAME.MAX * 4)
+    .optional(),
 }) satisfies z.ZodType<ChatMessage>;
 
 export const signalMessageSchema = z
@@ -514,6 +546,10 @@ export interface PlayerStateView {
   readonly voice: boolean;
   /** Reaction to an apple hit ('' | Reaction). */
   readonly reaction: string;
+  /** On a scooter (driving, or on the back). */
+  readonly riding: boolean;
+  /** On the back of this player's scooter ('' when not a passenger). */
+  readonly driver: string;
 }
 
 export interface NpcStateView {

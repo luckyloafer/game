@@ -21,8 +21,8 @@ export const THROW = {
   /** Apples fly in steps of at most this many px (no tunnelling through people or walls). */
   STEP_PX: 6,
   MAX_IN_FLIGHT: 96,
-  /** How long each reaction lasts (ms); people can't walk meanwhile. */
-  REACTION_MS: { flinch: 450, stumble: 1100, fall: 2800 },
+  /** How long each reaction lasts (ms); people can't walk meanwhile (they bounce back up). */
+  REACTION_MS: { flinch: 300, stumble: 600, fall: 1000 },
   /** How far a hit pushes them (px). */
   KNOCKBACK_PX: { flinch: 0, stumble: 14, fall: 30 },
 } as const;

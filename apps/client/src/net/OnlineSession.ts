@@ -11,6 +11,7 @@ import {
   NET,
   NPC_ACTIVITIES,
   REACTIONS,
+  rideRequestMessageSchema,
   SERVER_MESSAGES,
   signalMessageSchema,
   TIMES_OF_DAY,
@@ -88,6 +89,8 @@ interface MutablePlayer extends Smoothed {
   moving: boolean;
   voice: boolean;
   reaction: Reaction | null;
+  riding: boolean;
+  driver: string | null;
 }
 
 const toReaction = (value: string): Reaction | null =>
@@ -221,6 +224,10 @@ export class OnlineSession implements WorldSession {
         const message = parse(trafficMessageSchema, payload, SERVER_MESSAGES.TRAFFIC);
         if (message) this.listener?.traffic(message);
       }),
+      room.onMessage(SERVER_MESSAGES.RIDE_REQUEST, (payload: unknown) => {
+        const message = parse(rideRequestMessageSchema, payload, SERVER_MESSAGES.RIDE_REQUEST);
+        if (message) this.listener?.rideRequest(message.from, message.name.slice(0, 32));
+      }),
     );
     const onLeave = () => {
       if (!this.disposed) this.listener?.disconnected();
@@ -254,8 +261,8 @@ export class OnlineSession implements WorldSession {
     return this.room.sessionId;
   }
 
-  chat(text: string): void {
-    this.send(CLIENT_MESSAGES.CHAT, { text });
+  chat(text: string, to?: string): void {
+    this.send(CLIENT_MESSAGES.CHAT, to === undefined ? { text } : { text, to });
   }
 
   setVoice(enabled: boolean): void {
@@ -281,7 +288,29 @@ export class OnlineSession implements WorldSession {
 
   self(): AuthoritativeSelf | undefined {
     const me = this.room.state.players.get(this.room.sessionId);
-    return me ? { x: me.x, y: me.y, seq: me.seq, reaction: toReaction(me.reaction) } : undefined;
+    return me
+      ? {
+          x: me.x,
+          y: me.y,
+          seq: me.seq,
+          reaction: toReaction(me.reaction),
+          riding: me.riding,
+          driver: me.driver === '' ? null : me.driver,
+        }
+      : undefined;
+  }
+
+  ride(on: boolean): void {
+    this.flush();
+    this.send(CLIENT_MESSAGES.RIDE, { on });
+  }
+
+  requestRide(to: string): void {
+    this.send(CLIENT_MESSAGES.RIDE_REQUEST, { to });
+  }
+
+  answerRide(from: string, accept: boolean): void {
+    this.send(CLIENT_MESSAGES.RIDE_ANSWER, { from, accept });
   }
 
   isDoorOpen(id: number): boolean {
@@ -386,6 +415,8 @@ export class OnlineSession implements WorldSession {
           moving: false,
           voice: false,
           reaction: null,
+          riding: false,
+          driver: null,
         };
         this.players.set(id, p);
       }
@@ -394,6 +425,8 @@ export class OnlineSession implements WorldSession {
       p.moving = s.moving;
       p.voice = s.voice;
       p.reaction = toReaction(s.reaction);
+      p.riding = s.riding;
+      p.driver = s.driver === '' ? null : s.driver;
     });
     for (const id of this.players.keys()) if (!seen.has(id)) this.players.delete(id);
   }

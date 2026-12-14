@@ -145,6 +145,38 @@ export class VehicleViews {
     return view ? { x: view.x, y: view.y } : null;
   }
 
+  /** A scooter for a player to ride (no rider: the player's own character sits on it). */
+  scooter(variant: number): THREE.Group {
+    const root = new THREE.Group();
+    this.buildScooter(root, [], variant);
+    return root;
+  }
+
+  private buildScooter(root: THREE.Group, meshes: THREE.Mesh[], variant: number): void {
+    const b = this.bike;
+    const paint = b.paint[variant % b.paint.length] ?? b.dark;
+    const part = (
+      geometry: THREE.BufferGeometry,
+      material: THREE.Material,
+      x: number,
+      y: number,
+      z: number,
+    ) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      root.add(mesh);
+      meshes.push(mesh);
+    };
+    part(b.wheel, b.tyre, 0, 4.6, 10);
+    part(b.wheel, b.tyre, 0, 4.6, -10);
+    part(b.body, paint, 0, 9, -3);
+    part(b.floor, b.dark, 0, 6, 3);
+    part(b.seat, b.dark, 0, 13, -4);
+    part(b.shield, paint, 0, 12, 9);
+    part(b.bar, b.dark, 0, 18, 9);
+  }
+
   dispose(): void {
     for (const view of this.views.values()) this.remove(view);
     this.views.clear();
@@ -173,27 +205,7 @@ export class VehicleViews {
         meshes.push(mesh);
       }
     } else {
-      const b = this.bike;
-      const paint = b.paint[profile.variant % b.paint.length] ?? b.dark;
-      const part = (
-        geometry: THREE.BufferGeometry,
-        material: THREE.Material,
-        x: number,
-        y: number,
-        z: number,
-      ) => {
-        const mesh = new THREE.Mesh(geometry, material);
-        mesh.position.set(x, y, z);
-        root.add(mesh);
-        meshes.push(mesh);
-      };
-      part(b.wheel, b.tyre, 0, 4.6, 10);
-      part(b.wheel, b.tyre, 0, 4.6, -10);
-      part(b.body, paint, 0, 9, -3);
-      part(b.floor, b.dark, 0, 6, 3);
-      part(b.seat, b.dark, 0, 13, -4);
-      part(b.shield, paint, 0, 12, 9);
-      part(b.bar, b.dark, 0, 18, 9);
+      this.buildScooter(root, meshes, profile.variant);
       try {
         const gender = profile.id % 3 === 0 ? 'female' : 'male';
         rider = new CharacterView(

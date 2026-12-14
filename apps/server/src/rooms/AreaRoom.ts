@@ -20,6 +20,9 @@ import {
   interactSchema,
   joinOptionsSchema,
   NET,
+  rideAnswerSchema,
+  rideRequestSchema,
+  rideSchema,
   SERVER_MESSAGES,
   talkSchema,
   teleportSchema,
@@ -30,6 +33,7 @@ import {
   type DialogMessage,
   type InventoryMessage,
   type PlayerGender,
+  type RideRequestMessage,
   type ToastMessage,
   type WelcomeMessage,
   type WorldChange,
@@ -111,8 +115,8 @@ export class AreaRoom extends Room<{ state: AreaState }> {
     [CLIENT_MESSAGES.TELEPORT]: validate(teleportSchema, (client, target) => {
       this.deliver(client, this.sim.teleport(client.sessionId, target, performance.now()));
     }),
-    [CLIENT_MESSAGES.CHAT]: validate(chatSchema, (client, { text }) => {
-      this.chat(client, text);
+    [CLIENT_MESSAGES.CHAT]: validate(chatSchema, (client, { text, to }) => {
+      this.chat(client, text, to);
     }),
     [CLIENT_MESSAGES.VOICE]: validate(voiceSchema, (client, { enabled }) => {
       const view = this.state.players.get(client.sessionId);
@@ -123,6 +127,26 @@ export class AreaRoom extends Room<{ state: AreaState }> {
     }),
     [CLIENT_MESSAGES.THROW]: validate(throwSchema, (client, { dx, dy, power }) => {
       this.sim.throwApple(client.sessionId, { x: dx, y: dy }, power, performance.now());
+    }),
+    [CLIENT_MESSAGES.RIDE]: validate(rideSchema, (client, { on }) => {
+      this.deliver(client, this.sim.setRiding(client.sessionId, on));
+    }),
+    [CLIENT_MESSAGES.RIDE_REQUEST]: validate(rideRequestSchema, (client, { to }) => {
+      const result = this.sim.requestRide(client.sessionId, to, Date.now());
+      this.deliver(client, result);
+      const passenger = this.sim.player(client.sessionId);
+      if (result.asked && passenger) {
+        this.clients.get(to)?.send(SERVER_MESSAGES.RIDE_REQUEST, {
+          from: client.sessionId,
+          name: passenger.name,
+        } satisfies RideRequestMessage);
+      }
+    }),
+    [CLIENT_MESSAGES.RIDE_ANSWER]: validate(rideAnswerSchema, (client, { from, accept }) => {
+      const result = this.sim.answerRide(client.sessionId, from, accept, Date.now());
+      this.deliver(client, result.driver);
+      const passenger = this.clients.get(from);
+      if (passenger) this.deliver(passenger, result.passenger);
     }),
   };
 
@@ -236,7 +260,7 @@ export class AreaRoom extends Room<{ state: AreaState }> {
    * Proximity chat: only players near the speaker hear it (the speaker sees it too). Messages
    * are normalised and masked here, rate-limited and de-duplicated per player.
    */
-  private chat(client: Client, raw: string): void {
+  private chat(client: Client, raw: string, to?: string): void {
     const speaker = this.sim.player(client.sessionId);
     if (!speaker) return;
     const now = Date.now();
@@ -251,6 +275,27 @@ export class AreaRoom extends Room<{ state: AreaState }> {
       return;
     }
     this.lastChat.set(client.sessionId, { text, at: now });
+    if (to !== undefined) {
+      // Private: only the two of them see it, wherever they are in the area.
+      const target = to === client.sessionId ? undefined : this.clients.get(to);
+      const recipient = this.sim.player(to);
+      if (!target || !recipient) {
+        client.send(SERVER_MESSAGES.TOAST, {
+          text: 'That player has left the area.',
+        } satisfies ToastMessage);
+        return;
+      }
+      const message: ChatMessage = {
+        from: client.sessionId,
+        name: speaker.name,
+        text,
+        to,
+        toName: recipient.name,
+      };
+      target.send(SERVER_MESSAGES.CHAT, message);
+      client.send(SERVER_MESSAGES.CHAT, message);
+      return;
+    }
     const message: ChatMessage = { from: client.sessionId, name: speaker.name, text };
     let heard = 0;
     for (const listener of this.clients) {
@@ -331,6 +376,9 @@ export class AreaRoom extends Room<{ state: AreaState }> {
       if (view.seq !== p.seq) view.seq = p.seq;
       const reaction = p.reaction ?? '';
       if (view.reaction !== reaction) view.reaction = reaction;
+      if (view.riding !== p.riding) view.riding = p.riding;
+      const driver = p.driver ?? '';
+      if (view.driver !== driver) view.driver = driver;
     }
   }
 

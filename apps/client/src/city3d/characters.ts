@@ -112,6 +112,11 @@ export class CharacterView {
     this.flinchFor = 0.45;
   }
 
+  /** Which way they face (radians, `atan2(dx, dy)`). */
+  get facingAngle(): number {
+    return this.heading;
+  }
+
   /** Casting a shadow costs a draw per mesh: only people near the view do. */
   setShadow(on: boolean): void {
     if (on === this.shadow) return;

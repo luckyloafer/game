@@ -21,6 +21,8 @@ export const PlayerState = schema(
     seq: t.uint32().default(0),
     voice: t.boolean().default(false),
     reaction: t.string().default(''),
+    riding: t.boolean().default(false),
+    driver: t.string().default(''),
   },
   'PlayerState',
 );

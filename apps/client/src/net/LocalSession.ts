@@ -75,7 +75,28 @@ export class LocalSession implements WorldSession {
 
   self(): AuthoritativeSelf | undefined {
     const p = this.sim.player(LOCAL_ID);
-    return p ? { x: p.position.x, y: p.position.y, seq: p.seq, reaction: p.reaction } : undefined;
+    return p
+      ? {
+          x: p.position.x,
+          y: p.position.y,
+          seq: p.seq,
+          reaction: p.reaction,
+          riding: p.riding,
+          driver: p.driver,
+        }
+      : undefined;
+  }
+
+  ride(on: boolean): void {
+    this.deliver(this.sim.setRiding(LOCAL_ID, on));
+  }
+
+  requestRide(): void {
+    // Nobody else is here offline.
+  }
+
+  answerRide(): void {
+    // Nobody else is here offline.
   }
 
   isDoorOpen(id: number): boolean {

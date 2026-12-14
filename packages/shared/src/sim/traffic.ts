@@ -48,7 +48,7 @@ export const TRAFFIC = {
   NPC_WAIT_MS: 2500,
   HONK_EVERY_MS: 1800,
   /** How long people lie / stagger after being hit (ms). */
-  STUN_MS: { flinch: 500, stumble: 1400, fall: 3200 } satisfies Record<Reaction, number>,
+  STUN_MS: { flinch: 400, stumble: 800, fall: 1500 } satisfies Record<Reaction, number>,
 } as const;
 
 /** Fixed details of a vehicle (sent once). */

@@ -16,6 +16,53 @@ interface View {
   angle: number;
 }
 
+const FACING_ANGLE: Readonly<Record<string, number>> = {
+  right: 0,
+  down: Math.PI / 2,
+  left: Math.PI,
+  up: -Math.PI / 2,
+};
+
+/** Players riding in the 2D view: a scooter under each driver, turned the way they face. */
+export class RiderScooters2D {
+  private readonly views = new Map<string, Phaser.GameObjects.Container>();
+
+  constructor(private readonly scene: Phaser.Scene) {}
+
+  update(
+    riders: Iterable<{ id: string; x: number; y: number; facing: string; color: number }>,
+    visible: boolean,
+  ): void {
+    const seen = new Set<string>();
+    if (visible) {
+      for (const r of riders) {
+        seen.add(r.id);
+        let view = this.views.get(r.id);
+        if (!view) {
+          const color = BIKE_COLORS[r.color % BIKE_COLORS.length] ?? 0xd64541;
+          const add = this.scene.add;
+          view = add.container(0, 0, [
+            add.rectangle(0, 2, 30, 10, 0x000000, 0.25),
+            add.rectangle(0, 0, 30, 6, 0x2b2b2b),
+            add.rectangle(2, 0, 16, 10, color).setStrokeStyle(1, 0x1b1d23, 0.6),
+            add.rectangle(12, 0, 2, 14, 0x2b2b2b),
+          ]);
+          this.views.set(r.id, view);
+        }
+        view
+          .setPosition(r.x, r.y - 4)
+          .setRotation(FACING_ANGLE[r.facing] ?? 0)
+          .setDepth(entityDepth(r.y) - 0.2);
+      }
+    }
+    for (const [id, view] of this.views) {
+      if (seen.has(id)) continue;
+      view.destroy();
+      this.views.delete(id);
+    }
+  }
+}
+
 /**
  * Cars and scooters in the 2D view: simple top-down shapes (a body, windows, a rider),
  * eased along the positions the simulation sends and y-sorted with everyone else.

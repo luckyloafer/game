@@ -25,6 +25,7 @@ export class Player implements Body {
   private feet: Vec2;
   private dir: Direction = 'down';
   private walking = false;
+  private riding = false;
 
   constructor(
     scene: Phaser.Scene,
@@ -54,9 +55,18 @@ export class Player implements Body {
       const direction = frameDirection(frame.keys, frame.dir);
       this.dir = facingFromVector(direction, this.dir);
       this.walking = direction.x !== 0 || direction.y !== 0;
-      this.feet = stepPlayer(this.feet, frame.keys, frame.dt, grid, frame.dir);
+      this.feet = stepPlayer(this.feet, frame.keys, frame.dt, grid, frame.dir, this.riding);
     }
     this.syncView();
+  }
+
+  /** On a scooter: moves faster (as the authority knows). */
+  setRiding(riding: boolean): void {
+    this.riding = riding;
+  }
+
+  get isRiding(): boolean {
+    return this.riding;
   }
 
   /** The authority's position (with unacknowledged input replayed on top). */

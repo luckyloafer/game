@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { formatClock, ITEM_IDS, TIME_OF_DAY_LABELS, type ItemId } from '@lifesim/shared';
+import { formatClock, ITEM_IDS, RIDE, TIME_OF_DAY_LABELS, type ItemId } from '@lifesim/shared';
 import { AssetKeys, ITEM_FRAME, playerTexture } from '../config/assets';
 import { SceneKeys } from '../config/constants';
 import type { ConnectionStatus, GameEventMap, GameServices } from '../core/services';
@@ -37,6 +37,8 @@ const CONTROLS: readonly [string, string][] = [
   ['V', 'Voice'],
   ['T', 'Map'],
   ['P', 'Players'],
+  ['R', 'Scooter on/off'],
+  ['Y / N', 'Answer a ride request'],
   ['N', 'Time'],
   ['X', 'Xmas'],
   ['B', '2D/3D'],
@@ -52,6 +54,7 @@ const VOICE_LABELS: Readonly<
   on: { label: 'Voice: on', variant: 'green' },
   denied: { label: 'Mic blocked', variant: 'yellow' },
   unsupported: { label: 'No voice', variant: 'grey' },
+  insecure: { label: 'Voice needs https', variant: 'yellow' },
   unavailable: { label: 'Voice', variant: 'grey' },
 };
 
@@ -82,6 +85,13 @@ export class UIScene extends Phaser.Scene {
   private attribution!: Phaser.GameObjects.Text;
   private settingsButton!: Button;
   private cameraButton!: Button;
+  private rideButton!: Button;
+  private rideCard!: Phaser.GameObjects.NineSlice;
+  private rideText!: Phaser.GameObjects.Text;
+  private rideAccept!: Button;
+  private rideDecline!: Button;
+  private rideRequest: { from: string; name: string } | null = null;
+  private rideTimer: Phaser.Time.TimerEvent | undefined;
   private cameraAvailable = false;
 
   // Settings panel
@@ -105,11 +115,9 @@ export class UIScene extends Phaser.Scene {
   private xmasButton!: Button;
   private playersButton!: Button;
   private voiceButton!: Button;
-  private chatButton!: Button;
   private exitButton!: Button;
   private controls: { key: KeyCap; label: Phaser.GameObjects.Text }[] = [];
   private voiceAvailable = false;
-  private chatAvailable = false;
   private playerCount = 0;
 
   private chat: ChatPanel | undefined;
@@ -203,10 +211,19 @@ export class UIScene extends Phaser.Scene {
       if (this.settingsOpen) this.setSettingsOpen(false);
     };
     this.input.keyboard?.on('keydown-ESC', onEscape);
+    // Answering a ride request: Y / N.
+    const onYes = () => {
+      this.answerRide(true);
+    };
+    const onNo = () => {
+      this.answerRide(false);
+    };
+    this.input.keyboard?.on('keydown-Y', onYes);
+    this.input.keyboard?.on('keydown-N', onNo);
 
     this.chat = new ChatPanel(this.game, {
-      send: (text) => {
-        bus.emit('chat-send-requested', { text });
+      send: (text, to) => {
+        bus.emit('chat-send-requested', { text, to });
       },
       mute: (id, name) => {
         bus.emit('mute-toggle-requested', { id, name });
@@ -269,6 +286,9 @@ export class UIScene extends Phaser.Scene {
         this.minimap.setPlayers(players);
         this.worldMap.setPlayers(players);
         this.playerList.setPlayers(players);
+        this.chat?.setContacts(
+          players.filter((p) => !p.self).map((p) => ({ id: p.id, name: p.name })),
+        );
         if (players.length !== this.playerCount) {
           this.playerCount = players.length;
           this.playersButton.setLabel(`Players: ${String(players.length)}`);
@@ -281,6 +301,16 @@ export class UIScene extends Phaser.Scene {
       }),
       bus.on('map-zoom-requested', ({ step }) => {
         this.worldMap.zoomStep(step);
+      }),
+      bus.on('ride-state', ({ riding, passenger }) => {
+        this.rideButton
+          .setLabel(passenger ? '🛵 Get off' : riding ? '🛵 Get off' : '🛵 Ride')
+          .setVariant(riding ? 'yellow' : 'green');
+        if (!riding) this.hideRideRequest();
+        this.layout();
+      }),
+      bus.on('ride-request', ({ from, name }) => {
+        this.showRideRequest(from, name);
       }),
       bus.on('camera-mode', ({ available, following }) => {
         this.cameraAvailable = available;
@@ -317,9 +347,7 @@ export class UIScene extends Phaser.Scene {
         this.renderEnvironment(payload);
       }),
       bus.on('chat-available', ({ available }) => {
-        this.chatAvailable = available;
         this.chat?.setAvailable(available);
-        this.layout();
       }),
       bus.on('chat-open-requested', () => {
         this.chat?.open();
@@ -354,6 +382,8 @@ export class UIScene extends Phaser.Scene {
       this.input.off(Phaser.Input.Events.POINTER_UP, onDragEnd);
       this.input.off(Phaser.Input.Events.POINTER_UP_OUTSIDE, onDragEnd);
       this.input.keyboard?.off('keydown-ESC', onEscape);
+      this.input.keyboard?.off('keydown-Y', onYes);
+      this.input.keyboard?.off('keydown-N', onNo);
       for (const off of unsubscribe) off();
       this.chat?.destroy();
       this.chat = undefined;
@@ -399,6 +429,94 @@ export class UIScene extends Phaser.Scene {
     })
       .setDepth(d)
       .setVisible(false);
+    // Get on / off your scooter (R).
+    this.rideButton = new Button(this, {
+      label: '🛵 Ride',
+      variant: 'green',
+      fontSize: 13,
+      bodyFont: true,
+      height: 34,
+      onClick: () => {
+        this.services.bus.emit('ride-toggle-requested', null);
+      },
+    }).setDepth(d);
+    this.createRideRequestCard();
+  }
+
+  /** "Asha wants a ride" with Accept / Decline (Y / N), shown to the rider. */
+  private createRideRequestCard(): void {
+    const d = UI_DEPTH.PROMPT + 5;
+    this.rideCard = panel(this, 0, 0, 300, 96, UiKeys.PANEL_DEPTH).setDepth(d).setVisible(false);
+    this.rideCard.setInteractive();
+    this.rideText = this.add
+      .text(0, 0, '', labelStyle({ fontSize: '15px' }))
+      .setOrigin(0.5, 0)
+      .setDepth(d + 1)
+      .setVisible(false);
+    const answer = (accept: boolean) => () => {
+      this.answerRide(accept);
+    };
+    this.rideAccept = new Button(this, {
+      label: 'Accept (Y)',
+      variant: 'green',
+      fontSize: 13,
+      bodyFont: true,
+      onClick: answer(true),
+    })
+      .setDepth(d + 1)
+      .setVisible(false);
+    this.rideDecline = new Button(this, {
+      label: 'Decline (N)',
+      variant: 'grey',
+      fontSize: 13,
+      bodyFont: true,
+      onClick: answer(false),
+    })
+      .setDepth(d + 1)
+      .setVisible(false);
+  }
+
+  private showRideRequest(from: string, name: string): void {
+    this.rideRequest = { from, name };
+    this.services.bus.emit('ride-request-open', { open: true });
+    this.rideText.setText(`🛵 ${name} wants a ride on your scooter`);
+    this.rideTimer?.remove();
+    this.rideTimer = this.time.delayedCall(RIDE.REQUEST_TTL_MS, () => {
+      this.hideRideRequest();
+    });
+    this.layoutRideRequest();
+  }
+
+  private answerRide(accept: boolean): void {
+    const request = this.rideRequest;
+    if (!request) return;
+    this.services.bus.emit('ride-answer', { from: request.from, accept });
+    this.hideRideRequest();
+  }
+
+  private hideRideRequest(): void {
+    if (this.rideRequest) this.services.bus.emit('ride-request-open', { open: false });
+    this.rideRequest = null;
+    this.rideTimer?.remove();
+    this.rideTimer = undefined;
+    this.layoutRideRequest();
+  }
+
+  private layoutRideRequest(): void {
+    const visible = this.rideRequest !== null;
+    for (const obj of [this.rideCard, this.rideText]) obj.setVisible(visible);
+    this.rideAccept.setVisible(visible);
+    this.rideDecline.setVisible(visible);
+    if (!visible) return;
+    const w = Math.min(this.scale.width - 24, Math.max(300, this.rideText.width + 40));
+    const x = Math.round((this.scale.width - w) / 2);
+    const y = MARGIN + 52;
+    this.rideCard.setPosition(x, y).setSize(w, 100);
+    this.rideText.setPosition(Math.round(this.scale.width / 2), y + 14);
+    const buttonsW = this.rideAccept.width + 10 + this.rideDecline.width;
+    const bx = Math.round((this.scale.width - buttonsW) / 2);
+    this.rideAccept.setPosition(bx, y + 46);
+    this.rideDecline.setPosition(bx + this.rideAccept.width + 10, y + 46);
   }
 
   private createSettings(): void {
@@ -502,10 +620,6 @@ export class UIScene extends Phaser.Scene {
     this.voiceButton = button('Voice', 'grey', () => {
       bus.emit('voice-toggle-requested', null);
     });
-    this.chatButton = button('Chat', 'grey', () => {
-      this.setSettingsOpen(false);
-      act('chat');
-    });
     this.exitButton = button('Leave: Areas', 'yellow', () => {
       this.setSettingsOpen(false);
       act('exit');
@@ -601,13 +715,17 @@ export class UIScene extends Phaser.Scene {
     // list drops below.
     const rowY = MARGIN + cardH + 8;
     this.settingsButton.setPosition(width - MARGIN - this.settingsButton.width, rowY);
+    const smallY = rowY + this.settingsButton.height - this.cameraButton.height;
     this.cameraButton
-      .setPosition(
-        width - MARGIN - this.settingsButton.width - 6 - this.cameraButton.width,
-        rowY + this.settingsButton.height - this.cameraButton.height,
-      )
+      .setPosition(width - MARGIN - this.settingsButton.width - 6 - this.cameraButton.width, smallY)
       .setVisible(this.cameraAvailable);
-    const listTop = rowY + this.settingsButton.height + 8;
+    // Ride sits under the Settings / Camera row.
+    this.rideButton.setPosition(
+      width - MARGIN - this.rideButton.width,
+      rowY + this.settingsButton.height + 6,
+    );
+    this.layoutRideRequest();
+    const listTop = rowY + this.settingsButton.height + 6 + this.rideButton.height + 8;
     const listBottom =
       this.touch?.visible === true ? height - this.touch.height - 8 : height - MARGIN;
     this.playerList.layout(width - MARGIN, listTop, Math.max(120, listBottom - listTop));
@@ -634,7 +752,6 @@ export class UIScene extends Phaser.Scene {
     const open = this.settingsOpen;
     const keyboard = !(this.touch?.visible ?? false);
     const voice = this.voiceAvailable;
-    const chat = this.chatAvailable;
 
     const always = [
       this.settingsBackdrop,
@@ -663,7 +780,6 @@ export class UIScene extends Phaser.Scene {
       b.setVisible(open);
     }
     this.voiceButton.setVisible(open && voice);
-    this.chatButton.setVisible(open && chat);
     this.sectionTitles.keys.setVisible(open && keyboard);
     for (const { key, label } of this.controls) {
       key.setVisible(open && keyboard);
@@ -722,7 +838,6 @@ export class UIScene extends Phaser.Scene {
       [
         button(this.playersButton),
         ...(voice ? [button(this.voiceButton)] : []),
-        ...(chat ? [button(this.chatButton)] : []),
         button(this.exitButton),
       ],
     ];

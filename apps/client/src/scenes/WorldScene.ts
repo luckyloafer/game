@@ -17,6 +17,7 @@ import {
   placeTitle,
   PLAYER_GENDERS,
   PLAYER_NAME,
+  RIDE,
   RoadLayerError,
   setDoorOpen,
   stepPlayer,
@@ -28,6 +29,7 @@ import {
   tileCentre,
   tileOf,
   unit,
+  VOICE,
   type AreaDefinition,
   type CollisionGrid,
   type Direction,
@@ -71,9 +73,9 @@ import { ensureMinimapTexture } from '../systems/minimapTexture';
 import { NpcViews } from '../systems/NpcViews';
 import { PlaceMarkers } from '../systems/PlaceMarkers';
 import { NAME_OFFSET, RemotePlayerViews } from '../systems/RemotePlayerViews';
-import { VehicleViews2D } from '../systems/VehicleViews2D';
+import { RiderScooters2D, VehicleViews2D } from '../systems/VehicleViews2D';
 import { ChatBubbles } from '../systems/ChatBubbles';
-import { VoiceChat } from '../net/VoiceChat';
+import { VoiceChat, type VoicePeerEvent } from '../net/VoiceChat';
 import { drawRoads } from '../systems/RoadRenderer';
 import { RoofFader } from '../systems/RoofFader';
 import { showForm } from '../ui/dom/FormDialog';
@@ -113,6 +115,8 @@ const VOICE_UPDATE_MS = 250;
 const PLAYERS_UPDATE_MS = 250;
 /** You hear about other players' accidents this close (px). */
 const NEAR_ACCIDENT_PX = 700;
+/** Voice hints about the same player are repeated at most this often (ms). */
+const VOICE_NUDGE_MS = 60_000;
 
 /** A map made in the editor: played from the library, or play-tested straight from the editor. */
 export interface CustomWorldData {
@@ -191,6 +195,7 @@ export class WorldScene extends Phaser.Scene {
   private npcViews: NpcViews | undefined;
   private remoteViews: RemotePlayerViews | undefined;
   private vehicles2d: VehicleViews2D | undefined;
+  private riders2d: RiderScooters2D | undefined;
   /** The world is attached and running. */
   private ready = false;
   /** The connection was lost; any key returns to the area list. */
@@ -198,6 +203,13 @@ export class WorldScene extends Phaser.Scene {
   private mode: Mode = 'explore';
   private currentTarget: Interactable | undefined;
   private currentNpc: PersonTarget | undefined;
+  /** A rider next to you (E asks them for a ride). */
+  private currentRider: OtherPlayer | undefined;
+  /** The prompt is about scooters (asking for / getting off a ride). */
+  private ridePrompt = false;
+  private rideKey = '';
+  /** A ride request is on screen: N declines it (rather than changing the time of day). */
+  private rideRequestOpen = false;
   private lastPrompt: string | null = null;
   private minimapKey: string | null = null;
   private markers: PlaceMarkers | undefined;
@@ -243,6 +255,10 @@ export class WorldScene extends Phaser.Scene {
   /** Players whose chat and voice this player has muted (session ids). */
   private muted = new Set<string>();
   private sinceVoiceUpdate = 0;
+  /** Players near you with voice on (to tell you when someone switches it on). */
+  private readonly voiceOnNear = new Set<string>();
+  private readonly voiceNudgedAt = new Map<string, number>();
+  private readonly voiceFailedToldAt = new Map<string, number>();
   private sincePlayersUpdate = 0;
   private selfTag: Phaser.GameObjects.Text | undefined;
   private publishedPeers = 0;
@@ -294,6 +310,7 @@ export class WorldScene extends Phaser.Scene {
     this.npcViews = undefined;
     this.remoteViews = undefined;
     this.vehicles2d = undefined;
+    this.riders2d = undefined;
     this.env = null;
     this.clockMinute = null;
     this.items = {};
@@ -533,7 +550,8 @@ export class WorldScene extends Phaser.Scene {
       bus.emit('players-toggle-requested', null);
     const interactPressed = controls.consumeInteract();
     const cancelPressed = controls.consumeCancel();
-    if (controls.consumeTimeOfDay() && this.mode !== 'dialog') this.requestEnvironment('time');
+    if (controls.consumeTimeOfDay() && this.mode !== 'dialog' && !this.rideRequestOpen)
+      this.requestEnvironment('time');
     if (controls.consumeChristmas() && this.mode !== 'dialog') this.requestEnvironment('christmas');
     const chatPressed = controls.consumeChat();
     if (chatPressed && this.mode === 'explore') this.openChat();
@@ -558,9 +576,17 @@ export class WorldScene extends Phaser.Scene {
     this.currentAim = this.canThrow ? this.readAim() : null;
     if (this.currentAim && !this.player.isWalking) this.player.face(this.currentAim);
 
+    // Scooters: R (or the Ride button) gets on / off; a passenger can't steer.
+    const before = session.self();
+    const riding = before?.riding ?? false;
+    const passenger = (before?.driver ?? null) !== null;
+    if (controls.consumeRide() && this.mode === 'explore') this.toggleRide(session);
+    this.player.setRiding(riding);
+    this.publishRide(riding, passenger);
+
     // Predict the local player, then let the authority have the final word.
     const move: { keys: MoveInput; dir: number | undefined } =
-      this.mode === 'explore' && !stunned
+      this.mode === 'explore' && !stunned && !passenger
         ? this.relativeMove(controls.readMove(), controls.readStick())
         : { keys: NO_KEYS, dir: undefined };
     const input = move.keys;
@@ -576,7 +602,7 @@ export class WorldScene extends Phaser.Scene {
     const authority = session.self();
     if (authority) {
       const corrected = this.predictor.reconcile(authority, (from, f) =>
-        stepPlayer(from, f.keys, f.dt, this.grid, f.dir),
+        stepPlayer(from, f.keys, f.dt, this.grid, f.dir, authority.riding),
       );
       if (corrected) this.player.correct(corrected);
     }
@@ -591,6 +617,7 @@ export class WorldScene extends Phaser.Scene {
       this.player.position,
       !(this.world?.isEnabled ?? false),
     );
+    this.updateRiders2d(session);
     this.updateSelfTag();
     this.atmosphere?.update(this.player.position);
     this.updateChatAndVoice(session, deltaMs);
@@ -606,7 +633,11 @@ export class WorldScene extends Phaser.Scene {
     }
 
     this.updateTarget();
-    if (interactPressed && this.currentNpc) {
+    if (interactPressed && (session.self()?.driver ?? null) !== null) {
+      session.ride(false);
+    } else if (interactPressed && this.currentRider) {
+      session.requestRide(this.currentRider.id);
+    } else if (interactPressed && this.currentNpc) {
       this.pendingTalk = this.currentNpc.profile.id;
       session.talk(this.currentNpc.profile.id);
     } else if (interactPressed && this.currentTarget) {
@@ -681,6 +712,8 @@ export class WorldScene extends Phaser.Scene {
             gender: this.services.profile.gender ?? 'male',
             name: this.services.profile.name,
             heading: this.selfHeading(),
+            riding: session?.self()?.riding ?? false,
+            driver: session?.self()?.driver ?? null,
           }
         : null,
       others: session ? [...session.others()] : [],
@@ -832,6 +865,45 @@ export class WorldScene extends Phaser.Scene {
     this.world?.resetCamera(this.aim ?? FACING_VECTORS[this.player.facing]);
   }
 
+  /** Gets on or off your scooter (a passenger hops off). */
+  private toggleRide(session: WorldSession): void {
+    const me = session.self();
+    if (!me) return;
+    if (me.driver !== null) session.ride(false);
+    else session.ride(!me.riding);
+  }
+
+  /** Scooters under the riders in the 2D view (the 3D view draws its own). */
+  private updateRiders2d(session: WorldSession): void {
+    const riders: { id: string; x: number; y: number; facing: string; color: number }[] = [];
+    const me = session.self();
+    if (me?.riding && me.driver === null && this.player.sprite.visible) {
+      const { x, y } = this.player.position;
+      riders.push({ id: 'self', x, y, facing: this.player.facing, color: 1 });
+    }
+    for (const p of session.others()) {
+      if (!p.riding || p.driver !== null) continue;
+      riders.push({
+        id: p.id,
+        x: p.position.x,
+        y: p.position.y,
+        facing: p.facing,
+        color: p.id.charCodeAt(0),
+      });
+    }
+    this.riders2d?.update(riders, !(this.world?.isEnabled ?? false));
+  }
+
+  /** Tells the HUD whether you're riding (for the Ride button). */
+  private publishRide(riding: boolean, passenger: boolean): void {
+    const key = `${String(riding)}|${String(passenger)}`;
+    if (key === this.rideKey) return;
+    this.rideKey = key;
+    this.services.bus.emit('ride-state', { riding, passenger });
+    // Riding changes what you can do with E (ask for a ride, get off).
+    this.updateTarget(true);
+  }
+
   /** Horns and accidents: drawn in 3D; a word for you when you (or someone near) are hit. */
   private onTraffic(event: TrafficEvent): void {
     const self = this.selfKey();
@@ -950,6 +1022,7 @@ export class WorldScene extends Phaser.Scene {
         : undefined;
     this.remoteViews = new RemotePlayerViews(this);
     this.vehicles2d = new VehicleViews2D(this);
+    this.riders2d = new RiderScooters2D(this);
     this.bubbles = new ChatBubbles(this);
     if (session.voice) {
       this.voice = new VoiceChat(
@@ -960,6 +1033,9 @@ export class WorldScene extends Phaser.Scene {
         (state) => {
           session.setVoice(state === 'on');
           this.publishVoice();
+        },
+        (id, event) => {
+          this.onVoicePeer(id, event);
         },
       );
     }
@@ -1008,8 +1084,17 @@ export class WorldScene extends Phaser.Scene {
       chat: (message) => {
         const self = message.from === this.session?.selfId;
         if (!self && this.muted.has(message.from)) return;
-        this.bubbles?.say(self ? SELF : message.from, message.text, this.time.now);
-        bus.emit('chat-line', { id: message.from, name: message.name, text: message.text, self });
+        const whisper = message.to !== undefined;
+        // Private messages stay in the chat box (no bubble for everyone to read).
+        if (!whisper) this.bubbles?.say(self ? SELF : message.from, message.text, this.time.now);
+        bus.emit('chat-line', {
+          id: message.from,
+          name: message.name,
+          text: message.text,
+          self,
+          to: whisper ? { id: message.to, name: message.toName ?? 'them' } : null,
+        });
+        if (whisper && !self) bus.emit('toast', { text: `✉ Private message from ${message.name}` });
       },
       signal: (message) => {
         if (this.muted.has(message.from) && message.kind !== 'bye') return;
@@ -1020,6 +1105,9 @@ export class WorldScene extends Phaser.Scene {
       },
       traffic: (event) => {
         this.onTraffic(event);
+      },
+      rideRequest: (from, name) => {
+        bus.emit('ride-request', { from, name });
       },
       connection: (state) => {
         this.connection = state;
@@ -1048,6 +1136,7 @@ export class WorldScene extends Phaser.Scene {
       }),
       bus.on('ui-ready', () => {
         this.cameraModeKey = '';
+        this.rideKey = '';
         this.publishState();
       }),
       bus.on('teleport-requested', ({ x, y }) => {
@@ -1068,6 +1157,15 @@ export class WorldScene extends Phaser.Scene {
       bus.on('camera-reset-requested', () => {
         this.resetCamera();
       }),
+      bus.on('ride-toggle-requested', () => {
+        if (this.ready && this.session && this.mode === 'explore') this.toggleRide(this.session);
+      }),
+      bus.on('ride-answer', ({ from, accept }) => {
+        this.session?.answerRide(from, accept);
+      }),
+      bus.on('ride-request-open', ({ open }) => {
+        this.rideRequestOpen = open;
+      }),
       bus.on('throw-aim', ({ aim }) => {
         this.stickAim = this.canThrow ? aim : undefined;
       }),
@@ -1086,8 +1184,8 @@ export class WorldScene extends Phaser.Scene {
       bus.on('environment-change-requested', ({ kind }) => {
         this.requestEnvironment(kind);
       }),
-      bus.on('chat-send-requested', ({ text }) => {
-        if (this.ready) this.session?.chat(text);
+      bus.on('chat-send-requested', ({ text, to }) => {
+        if (this.ready) this.session?.chat(text, to ?? undefined);
       }),
       bus.on('mute-toggle-requested', ({ id, name }) => {
         this.toggleMute(id, name);
@@ -1393,9 +1491,22 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
     void voice.enable().then((on) => {
-      if (on) bus.emit('toast', { text: 'Voice on: people near you can hear you' });
-      else if (voice.state === 'denied') {
+      if (on) {
+        const me = this.player.position;
+        const anyone = [...(this.session?.others() ?? [])].some(
+          (p) => p.voice && Math.hypot(p.position.x - me.x, p.position.y - me.y) <= VOICE.RANGE_PX,
+        );
+        bus.emit('toast', {
+          text: anyone
+            ? 'Voice on: connecting to people near you…'
+            : 'Voice on. Nobody near you has voice on yet: they need to switch it on too',
+        });
+      } else if (voice.state === 'denied') {
         bus.emit('toast', { text: 'Microphone blocked: allow it in your browser to use voice' });
+      } else if (voice.state === 'insecure') {
+        bus.emit('toast', {
+          text: 'Voice needs a secure page: open the game with https:// (or on localhost)',
+        });
       } else if (voice.state === 'unsupported') {
         bus.emit('toast', { text: "This browser doesn't support voice chat" });
       }
@@ -1475,8 +1586,49 @@ export class WorldScene extends Phaser.Scene {
     if (!this.voice || selfId === null || this.sinceVoiceUpdate < VOICE_UPDATE_MS) return;
     this.sinceVoiceUpdate = 0;
     this.voice.update(selfId, me, others.values());
+    this.nudgeVoice(me, others);
     // Connections complete between ticks; publish whenever the count differs from the HUD's.
     if (this.voice.connectedCount !== this.publishedPeers) this.publishVoice();
+  }
+
+  /**
+   * Voice needs both players to switch it on: tell them when the other one has (or hasn't).
+   * Each player is mentioned at most once a minute.
+   */
+  private nudgeVoice(me: Vec2, others: ReadonlyMap<string, OtherPlayer>): void {
+    const voice = this.voice;
+    if (!voice) return;
+    const now = this.time.now;
+    for (const p of others.values()) {
+      const near = Math.hypot(p.position.x - me.x, p.position.y - me.y) <= VOICE.RANGE_PX;
+      const was = this.voiceOnNear.has(p.id);
+      const on = near && p.voice;
+      if (on) this.voiceOnNear.add(p.id);
+      else this.voiceOnNear.delete(p.id);
+      if (!on || was || voice.enabled || voice.state === 'starting') continue;
+      if (now < (this.voiceNudgedAt.get(p.id) ?? -Infinity) + VOICE_NUDGE_MS) continue;
+      this.voiceNudgedAt.set(p.id, now);
+      this.services.bus.emit('toast', {
+        text: `🎙 ${p.name} has voice on nearby: press V (or Settings → Voice) to talk`,
+      });
+    }
+    for (const id of this.voiceOnNear) if (!others.has(id)) this.voiceOnNear.delete(id);
+  }
+
+  /** A voice connection opened, or couldn't be made (said once a minute per player). */
+  private onVoicePeer(id: string, event: VoicePeerEvent): void {
+    const name = [...(this.session?.others() ?? [])].find((p) => p.id === id)?.name ?? 'them';
+    if (event === 'connected') {
+      this.services.bus.emit('toast', { text: `🎙 Talking with ${name}` });
+      this.publishVoice();
+      return;
+    }
+    const now = this.time.now;
+    if (now < (this.voiceFailedToldAt.get(id) ?? -Infinity) + VOICE_NUDGE_MS) return;
+    this.voiceFailedToldAt.set(id, now);
+    this.services.bus.emit('toast', {
+      text: `Couldn't connect voice with ${name}: a network is blocking it (retrying)`,
+    });
   }
 
   private updateTarget(force = false): void {
@@ -1484,6 +1636,36 @@ export class WorldScene extends Phaser.Scene {
     const mapData = this.mapData;
     if (!this.ready || !session || !mapData) return;
     const p = this.player.position;
+    const me = session.self();
+    // On the back of a scooter: the only thing to do is get off.
+    if (me?.driver) {
+      const driver = [...session.others()].find((o) => o.id === me.driver);
+      this.ridePrompt = true;
+      this.setTargets(undefined, undefined, undefined);
+      this.setPrompt(`Get off ${driver?.name ?? 'the'}'s scooter (R)`);
+      return;
+    }
+    // Next to someone riding alone: ask them for a ride.
+    if (!me?.riding) {
+      const others = [...session.others()];
+      const taken = new Set(others.flatMap((o) => (o.driver ? [o.driver] : [])));
+      let rider: OtherPlayer | undefined;
+      let best: number = RIDE.REQUEST_RANGE_PX;
+      for (const o of others) {
+        if (!o.riding || o.driver !== null || taken.has(o.id)) continue;
+        const d = Math.hypot(o.position.x - p.x, o.position.y - p.y);
+        if (d <= best) {
+          best = d;
+          rider = o;
+        }
+      }
+      if (rider) {
+        this.ridePrompt = true;
+        this.setTargets(undefined, undefined, rider);
+        this.setPrompt(`Ask ${rider.name} for a ride`);
+        return;
+      }
+    }
     const near = (q: { readonly x: number; readonly y: number }) =>
       Math.abs(q.x - p.x) <= INTERACTION.RANGE && Math.abs(q.y - p.y) <= INTERACTION.RANGE;
     const objects = mapData.interactables.filter(
@@ -1507,24 +1689,38 @@ export class WorldScene extends Phaser.Scene {
     const target = npc ? undefined : object;
     if (
       !force &&
+      !this.ridePrompt &&
       target === this.currentTarget &&
       npc?.profile.id === this.currentNpc?.profile.id
     ) {
       if (npc) this.npcViews?.setHighlight(npc.live);
       return;
     }
-    this.currentTarget = target;
-    this.currentNpc = npc;
-    this.views?.setHighlight(target);
-    this.npcViews?.setHighlight(npc?.live);
+    this.ridePrompt = false;
+    this.setTargets(target, npc, undefined);
     const prompt = npc
       ? `Talk to ${npc.profile.name} · ${npcRole(npc.profile.role).label}`
       : target
         ? promptFor(target, session.isDoorOpen(target.id))
         : null;
-    if (prompt !== this.lastPrompt) {
-      this.lastPrompt = prompt;
-      this.services.bus.emit('prompt-changed', { text: prompt });
-    }
+    this.setPrompt(prompt);
+  }
+
+  private setTargets(
+    target: Interactable | undefined,
+    npc: PersonTarget | undefined,
+    rider: OtherPlayer | undefined,
+  ): void {
+    this.currentTarget = target;
+    this.currentNpc = npc;
+    this.currentRider = rider;
+    this.views?.setHighlight(target);
+    this.npcViews?.setHighlight(npc?.live);
+  }
+
+  private setPrompt(prompt: string | null): void {
+    if (prompt === this.lastPrompt) return;
+    this.lastPrompt = prompt;
+    this.services.bus.emit('prompt-changed', { text: prompt });
   }
 }

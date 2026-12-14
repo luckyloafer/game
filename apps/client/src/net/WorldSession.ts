@@ -44,6 +44,10 @@ export interface OtherPlayer {
   /** Voice chat switched on. */
   readonly voice: boolean;
   readonly reaction: Reaction | null;
+  /** On a scooter (driving, or on someone's back seat). */
+  readonly riding: boolean;
+  /** On the back of this player's scooter, or null. */
+  readonly driver: string | null;
 }
 
 /** A car or scooter right now (raw: the renderer smooths it). */
@@ -60,6 +64,9 @@ export interface AuthoritativeSelf {
   readonly seq: number;
   /** Knocked about by an apple right now (the player can't walk), or null. */
   readonly reaction: Reaction | null;
+  /** On a scooter (faster), and whose back seat they're on (null when driving / walking). */
+  readonly riding: boolean;
+  readonly driver: string | null;
 }
 
 export interface SessionListener {
@@ -78,6 +85,8 @@ export interface SessionListener {
   readonly apple: (event: ThrowEvent) => void;
   /** A vehicle honked or ran into a player (everyone sees these). */
   readonly traffic: (event: TrafficEvent) => void;
+  /** Someone nearby asks you (a rider) for a ride. */
+  readonly rideRequest: (from: string, name: string) => void;
   /** The connection dropped and is being re-established, or is back (online only). */
   readonly connection: (state: 'online' | 'reconnecting') => void;
   /** The connection to the server was lost for good (never called offline). */
@@ -117,7 +126,14 @@ export interface WorldSession {
   teleport(x: number, y: number): void;
   /** Throws an apple along (dx, dy) with power 0..1. */
   throwApple(dx: number, dy: number, power: number): void;
-  chat(text: string): void;
+  /** Gets on or off your scooter (a passenger: hops off). */
+  ride(on: boolean): void;
+  /** Asks a nearby rider for a ride. */
+  requestRide(to: string): void;
+  /** As a rider: accepts or declines someone's request. */
+  answerRide(from: string, accept: boolean): void;
+  /** Says something to the players nearby, or privately to one player (`to`, a session id). */
+  chat(text: string, to?: string): void;
   setVoice(enabled: boolean): void;
   signal(to: string, kind: SignalKind, sdp?: string): void;
   /** Called every frame. */
